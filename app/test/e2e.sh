@@ -14,7 +14,7 @@ export XIPE_TOTEC_PORT TZP_XIPE_URL=ws://127.0.0.1:$XIPE_TOTEC_PORT/
 unset KILLRING_DIR KILLRING_MAX JUNCTURE_DIR      # in XDG_STATE_HOME, above
 bad=0
 check() { local n=0; until eval "$2" >/dev/null 2>&1; do n=$((n+1)); if [ $n -gt 100 ]; then echo "FAIL $1"; bad=1; [ -n "$SEE" ] && for p in $SEE; do echo "-- $p"; tzp read $p | grep -v "^ *$" | cat -v | cut -c1-150; done; return 1; fi; sleep 0.05; done; echo "ok   $1"; }
-end() { tzp emacs stop; [ -n "$XP" ] && kill $XP 2>/dev/null; kill $W $T $X 2>/dev/null; wait; [ -n "$KEEP" ] && echo "kept: $S" || rm -rf "$S"; }
+end() { tzp bus stop; tzp emacs stop; [ -n "$XP" ] && kill $XP 2>/dev/null; kill $W $T $X 2>/dev/null; wait; [ -n "$KEEP" ] && echo "kept: $S" || rm -rf "$S"; }
 trap end EXIT
 Xvfb -displayfd 3 -screen 0 1400x900x24 3>"$S/display" 2>/dev/null & X=$!
 git init -q "$S/repo"; cd "$S/repo" || exit 1; git config user.name t; git config user.email t@example.invalid
@@ -143,5 +143,18 @@ printf given | tzp paste shell; check "tzp paste" 'last shell | grep -q given'; 
 set -- $(rect edit); xdotool mousemove $(( $1 + $3 + 2 )) 300 mousedown 1 mousemove_relative -- -200 0 mousemove_relative -- -100 0 mouseup 1
 check "a border dragged" '[ $(wide edit) -lt 450 ]'
 [ -n "$SHOT" ] && tzp shot "$SHOT-skin.png" >/dev/null
-check "no error in the window" '! grep -E "Traceback|Error|CRITICAL" $S/window.log' || grep -v Fontconfig "$S/window.log" | tail -20
+# the bus goes on without the window
+printf '{"columns":["id","input","line","wait","auto","status","note"],"rows":[["1","t","publish a"],["2","shell","echo x;e","0.2"],["3","t","publish b"]]}' >"$S/b3.json"
+st() { python3 -c "import json;print(*[r[5] or '-' for r in json.load(open('$S/b3.json'))['rows']])"; }
+check "the bus says what it has" 'tzp bus | grep -q "a window"'
+tzp bus stop; check "a bus stopped is gone" "! [ -S $TZP_SOCKET ]"; check "the bus ended: the window says so and goes on" 'kill -0 $W && ! [ -S $TZP_SOCKET ]'; tzp bus start >/dev/null
+check "and the window is there again" 'tzp panels'
+kill $W; wait $W 2>/dev/null; check "the window closed, the bus not" 'tzp bus | grep -q "no window"'
+check "asked for a panel, it says there is no window" 'tzp panels 2>&1 | grep -q "no window is running"'
+check "an intent without a window" 'tzp intent magit.changed-files | grep -q section'
+tzp run "$S/b3.json" >/dev/null 2>&1; check "a terminal's row waits for a window" '[ "$(st)" = "done - -" ]'
+tzp window --cwd "$S/repo" >>"$S/window.log" 2>&1 & W=$!
+check "a window again, the same bus" 'tzp panels'; tzp run "$S/b3.json" >/dev/null; check "and the book goes on from there" '[ "$(st)" = "done done done" ]'
+check "no error in the bus" '! grep -E "\[error\]|\*\*" $S/state/tezcatlipoca/bus.log' || tail -20 "$S/state/tezcatlipoca/bus.log"
+check "no error in the window" '! grep -E "Traceback|Error|CRITICAL|WARNING|panicked" $S/window.log' || grep -v Fontconfig "$S/window.log" | tail -20
 exit $bad

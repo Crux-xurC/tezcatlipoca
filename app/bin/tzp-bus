@@ -1,0 +1,6 @@
+#!/bin/sh
+# the bus, in the foreground (tzp starts it by itself). TZP_ELIXIR: the elixir to run, else the one on PATH
+app=$(dirname "$(dirname "$(readlink -f "$0")")")
+[ -d "$app/bus/ebin" ] && set -- -pa "$app/bus/ebin"
+export ELIXIR_ERL_OPTIONS="+fnu +S 2:2 +sbwt none +B"
+exec "${TZP_ELIXIR:-elixir}" "$@" "$app/bus/main.exs"

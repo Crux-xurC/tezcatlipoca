@@ -1,6 +1,6 @@
 # The window without a browser (a trial)
 
-Terminals (VTE) and pictures (SVG, librsvg) in one GTK 4 window, joined by one general bus. Nothing here is in the tarball
+Terminals (VTE) and pictures (SVG, librsvg) in one GTK 4 window, joined by one general bus. The window is a program in Rust, the bus one in Elixir. Nothing here is in the tarball
 yet, and tezcatl in Poca is not changed by it.
 
 ```sh
@@ -9,11 +9,21 @@ nix run . -- window --cwd <project>     # --skin <name>: a saved skin
 tzp tail citlalpol ~/.local/share/citlalpol/records     # in a terminal of the window: the records move the picture
 ```
 
-`nix profile install .` puts `tzp` on PATH; in `nix develop`, `app/bin/tzp` runs the files here.
+`nix profile install .` puts `tzp` on PATH; in `nix develop`, `app/bin/tzp` runs the files here
+(the window first: `cargo build --release` in `app/window`).
 
 The input line is always shown. `F12`, then `:` the line, a number or `h` `j` `k` `l` a panel, `z` zoom and back, `=` equal sizes,
 `y` `p` `v` copying (below);
 in the line `Up` / `Down` its past, `Escape` back to the panel. `tzp` says the commands, `tzp verbs` what the bus takes.
+
+## The bus
+
+`tzp` starts it by itself, and it goes on when the window closes: a run book goes on too, up to its first row for a terminal, which waits
+for the next run. `tzp bus status|stop|start`; its log is `~/.local/state/tezcatlipoca/bus.log`. It keeps the environment it was
+started with: after changing `TEZCATL_HOME` or the like, `tzp bus stop`. A window started from a newer package replaces an older bus that nobody uses.
+
+The window is one of its clients, which takes on the verbs only a window can do (`provide`), so it can be written in any language:
+`bus/lib/tzp_bus.ex` says the messages.
 
 ## The skin
 
@@ -79,19 +89,20 @@ For Kakoune there is also `tools/juncture.kak`, loaded by nothing: source it fro
 
 | Part | File |
 |---|---|
-| the bus: JSON lines on a Unix socket only you can open (`$XDG_RUNTIME_DIR/tezcatlipoca/bus.sock`) | `tzp/bus.py` |
-| a line: `send shell "make"`, `open lib/a.ex:12`, `table magit.branches`, `run book.json` | `tzp/lines.py` |
-| tezcatl's intents, read from its files (`TEZCATL_HOME`, else `~/my_app/tezcatl`), run with `emacsclient --eval` | `tzp/intents.py`, `emacs/init.el` |
+| the bus: JSON lines on a Unix socket only you can open (`$XDG_RUNTIME_DIR/tezcatlipoca/bus.sock`); who hears what, and who took on which verbs | `bus/lib/tzp_bus.ex`, `client.ex`, `hub.ex`, `verbs.ex`; its other end: `tzp/bus.py` |
+| a line: `send shell "make"`, `open lib/a.ex:12`, `table magit.branches`, `run book.json` | `bus/lib/lines.ex` |
+| tezcatl's intents, read from its files (`TEZCATL_HOME`, else `~/my_app/tezcatl`), run with `emacsclient --eval` | `bus/lib/intents.ex`, `emacs/init.el` |
 | an intent's table in VisiData: the declared keys are `Alt+<key>`, `Enter` opens the row's file | `visidata/tzp_vd.py` |
-| run_table: tezcatl's books and templates; `input` is a terminal panel, or `t` for a line of the bus | `tzp/book.py` |
-| `activity.json` version 1, and 2 (`match`, `set`, `group`, `fly`) | `tzp/activity.py`, `tzp/picture.py` |
-| the skin: sizes, places, its lines | `tzp/skin.py` |
-| Xipe Totec: its WebSocket, dialogue and rows; its tables | `tzp/xipe.py`, `tzp/xipe_sheets.py` |
-| the window | `tzp/window.py`, `layouts/` |
+| run_table: tezcatl's books and templates; `input` is a terminal panel, or `t` for a line of the bus | `bus/lib/book.ex`, `runner.ex` |
+| `activity.json` version 1, and 2 (`match`, `set`, `group`, `fly`) | `window/src/activity.rs`, `picture.rs`, `svg.rs` |
+| the skin: sizes, places, its lines | `window/src/skin.rs`, `board.rs` |
+| Xipe Totec: a line from the bus; its dialogue and rows; its tables | `bus/lib/xipe.ex`; `tzp/xipe.py`, `tzp/xipe_sheets.py` |
+| the window: its keys and verbs, its terminals, its end of the bus | `window/src/window.rs`, `term.rs`, `link.rs`, `layouts/` |
+| the commands of `tzp`; it starts the bus, then the window in its own place | `tzp/__main__.py` |
 
 **Whoever can open the socket can type into your terminals**: it is for programs run as you, as your shell is.
 
 Not there: task_table, markdown, Xipe Totec's graph as a picture, `insert-if` in a book, intents of the kind
 `keys`. Git asking for a password fails, since nobody sees that Emacs (use an ssh agent).
 
-Tests: `python3 test/test_core.py`, `test/test_juncture.py`, `test/test_killring.py`; `nix run .#e2e` (a virtual display, an Emacs, a repository and, if `xipe` is on PATH, a Xipe Totec of its own; `app/test/e2e.sh` in `nix develop` for the files here).
+Tests: `cargo test` in `window`, `python3 test/test_core.py`, `test/test_juncture.py`, `test/test_killring.py`, `elixir bus/test/bus_test.exs`; `nix run .#e2e` (a virtual display, an Emacs, a repository and, if `xipe` is on PATH, a Xipe Totec of its own; `app/test/e2e.sh` in `nix develop` for the files here).

@@ -1,0 +1,20 @@
+[package]
+name = "tzp-window"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+vte = { package = "vte4", version = "0.10", features = ["v0_76"] }
+librsvg = "2.63"
+serde_json = { version = "1", features = ["preserve_order"] }
+roxmltree = "0.20"
+regex-lite = "0.1"
+libc = "0.2"
+glib-unix = "0.22"
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -3,3 +3,5 @@
 /dist/
 /_work-22.04/
 /result
+/app/bus/ebin/
+/app/window/target/

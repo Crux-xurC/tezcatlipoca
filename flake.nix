@@ -9,27 +9,43 @@
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
       lib = pkgs.lib;
-      python = pkgs.python3.withPackages (p: [ p.pygobject3 p.pycairo ]);
+      python = pkgs.python3;
       # runs tezcatl's intents, without a window (app/emacs/init.el)
       emacs = (pkgs.emacsPackagesFor pkgs.emacs).emacsWithPackages (e: [ e.magit ]);
+      # the bus (app/bus): the Elixir tezcatl, Xipe Totec and Citlalpol run on; named, not put on a panel's PATH
+      elixir = pkgs.beam.packages.erlang_27.elixir;
       tools = lib.makeBinPath [ pkgs.kakoune pkgs.visidata ];
+      # what the window (app/window, Rust) links to; librsvg itself is a crate of it
+      windowLibs = [ pkgs.gtk4 pkgs.vte-gtk4 pkgs.cairo pkgs.pango pkgs.libxml2 pkgs.freetype pkgs.harfbuzz pkgs.librsvg ];
       inputMethod = "${pkgs.fcitx5-gtk}/lib/gtk-4.0";
+
+      window = pkgs.rustPlatform.buildRustPackage {
+        pname = "tzp-window";
+        version = lib.trim (builtins.readFile ./VERSION);
+        # layouts and scenes: its tests read them
+        src = lib.fileset.toSource { root = ./app; fileset = lib.fileset.unions [ ./app/window ./app/layouts ./app/scenes ]; };
+        sourceRoot = "source/window";
+        cargoLock.lockFile = ./app/window/Cargo.lock;
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = windowLibs;
+      };
 
       tezcatlipoca = pkgs.stdenv.mkDerivation {
         pname = "tezcatlipoca";
         version = lib.trim (builtins.readFile ./VERSION);
         src = ./app;
-        nativeBuildInputs = [ pkgs.gobject-introspection pkgs.wrapGAppsHook4 pkgs.makeShellWrapper ];
-        buildInputs = [ pkgs.gtk4 pkgs.vte-gtk4 pkgs.librsvg python ];
-        dontBuild = true;
+        nativeBuildInputs = [ pkgs.wrapGAppsHook4 pkgs.makeShellWrapper ];
+        buildInputs = [ pkgs.gtk4 pkgs.librsvg python ];
+        # compiled here, so that the bus starts at once
+        buildPhase = "mkdir -p bus/ebin && ELIXIR_ERL_OPTIONS=+fnu HOME=$TMPDIR ${elixir}/bin/elixirc -o bus/ebin bus/lib/*.ex";
         dontWrapGApps = true;
         postPatch = "patchShebangs tools";      # the tests run it as it is run
         doCheck = true;
-        nativeCheckInputs = [ pkgs.kakoune ];
-        checkPhase = "python3 test/test_core.py && python3 test/test_juncture.py && python3 test/test_killring.py";
+        nativeCheckInputs = [ pkgs.kakoune elixir ];
+        checkPhase = "python3 test/test_core.py && python3 test/test_juncture.py && python3 test/test_killring.py && ELIXIR_ERL_OPTIONS=+fnu elixir bus/test/bus_test.exs";
         installPhase = ''
           mkdir -p $out/share/tezcatlipoca $out/bin
-          cp -r bin emacs layouts scenes tools tzp visidata $out/share/tezcatlipoca/
+          cp -r bin bus emacs layouts scenes tools tzp visidata $out/share/tezcatlipoca/
           ln -s $out/share/tezcatlipoca/tools/{juncture,killring} $out/bin/
         '';
         # The person's environment is kept first (TZP_ENV_BEFORE): a panel's program gets that one, not GTK's of here.
@@ -40,7 +56,8 @@
             "''${gappsWrapperArgs[@]}" \
             --prefix GTK_PATH : ${inputMethod} \
             --suffix PATH : ${tools} --set TZP_PATH ${tools} \
-            --set TZP_BIN $out/bin --set TZP_PYTHON ${python}/bin/python3 \
+            --set TZP_BIN $out/bin --set TZP_PYTHON ${python}/bin/python3 --set TZP_ELIXIR ${elixir}/bin/elixir \
+            --set TZP_WINDOW ${window}/bin/tzp-window \
             --set-default TZP_EMACS_BIN ${emacs}/bin
         '';
         meta.mainProgram = "tzp";
@@ -56,11 +73,11 @@
       packages.${system} = { default = tezcatlipoca; inherit e2e; };
       checks.${system}.default = tezcatlipoca;
 
-      # app/bin/tzp from the files here
+      # app/bin/tzp from the files here (the window: cargo build --release in app/window)
       devShells.${system}.default = pkgs.mkShell {
-        nativeBuildInputs = [ pkgs.gobject-introspection pkgs.wrapGAppsHook4 ];
-        buildInputs = [ pkgs.gtk4 pkgs.vte-gtk4 pkgs.librsvg python ];
-        packages = [ pkgs.kakoune pkgs.visidata pkgs.xorg-server pkgs.xdotool ];
+        nativeBuildInputs = [ pkgs.wrapGAppsHook4 pkgs.pkg-config ];
+        buildInputs = windowLibs ++ [ python ];
+        packages = [ pkgs.cargo pkgs.rustc pkgs.clippy elixir pkgs.kakoune pkgs.visidata pkgs.xorg-server pkgs.xdotool ];
         shellHook = ''
           export GTK_PATH="${inputMethod}''${GTK_PATH:+:$GTK_PATH}" TZP_EMACS_BIN="''${TZP_EMACS_BIN:-${emacs}/bin}"
         '';

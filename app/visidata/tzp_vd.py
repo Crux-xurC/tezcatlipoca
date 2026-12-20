@@ -36,7 +36,7 @@ class TzpSheet(Sheet):
     def answer(self):
         self.intents = intents.load()
         self.spec = self.intents[self.ask["id"]]["result"]["table"]
-        rows = intents.run(self.intents[self.ask["id"]], self.ask["params"], self.ask["cwd"])
+        rows = intents.run(self.ask["id"], self.ask["params"], self.ask["cwd"])
         if self.spec.get("from"):
             rows = rows[self.spec["from"]]
         self.columns = []
@@ -54,7 +54,7 @@ class TzpSheet(Sheet):
         return {p: row.get(k, "") for p, k in (a.get("params") or {}).items()}
 
     def call(self, ident, params, confirmed=False):
-        return intents.run(self.intents[ident], params, self.ask["cwd"], confirmed)
+        return intents.run(ident, params, self.ask["cwd"], confirmed)
 
     def press(self, k):
         if k == "Enter":

@@ -9,13 +9,13 @@ import sys
 import tempfile
 import time
 
-from . import book, intents, lines
-from .bus import BusError, Remote
+from . import intents
+from .bus import APP, BusError, Remote, socket_path
 from .xipe import Xipe, talk
 
-APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELP = """tzp window [--skin NAME|FILE] [--cwd DIR]  the window
 tzp skin[!] ...                          sizes and places of its panels (tzp skin help; ! : closes what still runs)
+tzp bus start|stop|status                the bus: it starts by itself, and goes on when the window closes
 tzp emacs start|stop|status              the Emacs without a window that runs the intents
 tzp intent[!] ID [name=value ...]        an intent here, its answer as JSON (! : one that discards)
 tzp table ID [name=value ...]            an intent's answer in VisiData, in this terminal
@@ -26,7 +26,7 @@ tzp paste [PANEL]                        stdin pasted there; no panel: the termi
 tzp book ID OUT                          an intent's answer as a run book (its result.book), to look at and then run
 tzp tail NAME PATH [--key FIELD]         a JSON-lines file (or the newest of a directory) as events record:NAME/<FIELD's value>
 tzp listen TOPIC ...                     what the bus tells, a line each
-tzp VERB ...                             any verb of the running window (tzp verbs)"""
+tzp VERB ...                             any verb of the bus and the window (tzp verbs)"""
 
 
 def show(v):
@@ -66,21 +66,56 @@ def emacs(what):
     show("running (no window), server " + intents.server())
 
 
-def the_intent(ident):
-    it = intents.load().get(ident)
-    if not it:
-        raise BusError("no intent %s" % ident)
-    return it
+def the_bus(what):
+    if what == "start":
+        Remote().close()
+    elif what not in ("stop", "status"):
+        raise BusError("tzp bus start|stop|status")
+    try:
+        r = Remote(begin=False)
+    except BusError:
+        return show("not running")
+    if what == "stop":
+        r.ask("quit")
+        r.file.read()                # until it is gone
+        return
+    b = r.ask("bus")
+    show("running, pid %d%s%s" % (b["pid"], ", a window" if b["window"] else ", no window", ", a book runs" if b["running"] else ""))
 
 
-def table(args):
-    ident = args.get("id", "")
-    if not ident.startswith("xipe:") and not (the_intent(ident).get("result") or {}).get("table"):
-        raise BusError("%s declares no table" % ident)
+def window(skin, cwd):
+    """the bus first, then the window (window/, in Rust) in this process's place"""
+    prog = os.environ.get("TZP_WINDOW") or os.path.join(APP, "window/target/release/tzp-window")
+    if not os.access(prog, os.X_OK):
+        raise BusError("no %s (in app/window: cargo build --release)" % prog)
+    r = Remote()
+    b = r.ask("bus")
+    if b["app"] != APP and not b["window"] and not b["running"]:
+        r.ask("quit")                   # of an older package, and nobody uses it
+        r.file.read()                   # until it is gone
+        Remote().close()
+    r.close()
+    sys.stdout.flush()
+    os.execve(prog, [prog, "--skin", skin, "--cwd", cwd], dict(os.environ, TZP_APP=APP, TZP_SOCKET=socket_path()))
+
+
+def named(words):
+    """name=value ... -> a dict"""
+    bad = [w for w in words if "=" not in w]
+    if bad:
+        raise BusError("name=value, not %s" % bad[0])
+    return dict(w.split("=", 1) for w in words)
+
+
+def table(ident, params):
+    if not ident.startswith("xipe:"):
+        it = intents.load().get(ident)
+        if not it or not (it.get("result") or {}).get("table"):
+            raise BusError("%s declares no table" % ident if it else "no intent %s" % ident)
     with tempfile.TemporaryDirectory(prefix="tzp-") as d:
         p = os.path.join(d, re.sub(r"[^A-Za-z0-9._-]", "_", ident) + ".tzp")
         with open(p, "w", encoding="utf-8") as h:
-            json.dump({"id": ident, "params": args["params"], "cwd": os.getcwd()}, h)
+            json.dump({"id": ident, "params": params, "cwd": os.getcwd()}, h)
         env = dict(os.environ, PYTHONPATH=APP)
         return subprocess.call(["vd", "--config", os.path.join(APP, "visidata/tzp_vd.py"), p], env=env)
 
@@ -130,8 +165,9 @@ def main(argv):
         return print(HELP)
     cmd, rest = argv[0], argv[1:]
     if cmd == "window":
-        from . import window
-        return window.main(option(rest, "--skin", "default"), os.path.abspath(option(rest, "--cwd", ".")))
+        return window(option(rest, "--skin", "default"), os.path.abspath(option(rest, "--cwd", ".")))
+    if cmd == "bus":
+        return the_bus(rest[0] if rest else "status")
     if cmd == "emacs":
         return emacs(rest[0] if rest else "status")
     if cmd == "xipe":
@@ -141,10 +177,10 @@ def main(argv):
         print(said.rstrip("\n"))
         return 0 if ok else 1
     if cmd in ("selection", "paste"):
-        a = lines.parse(shlex.join([cmd] + rest))[1]
-        if cmd == "paste":
-            a.setdefault("text", sys.stdin.buffer.read().decode("utf-8", "replace"))
-        got = Remote().ask(cmd, **{"from": os.environ.get("TZP_PANEL")}, **a)
+        if len(rest) > 1:
+            raise BusError("tzp %s [PANEL]" % cmd)
+        a = {"text": sys.stdin.buffer.read().decode("utf-8", "replace")} if cmd == "paste" else {}
+        got = Remote().ask(cmd, panel=rest[0] if rest else None, **{"from": os.environ.get("TZP_PANEL")}, **a)
         if cmd == "selection":
             sys.stdout.write(got)
         return
@@ -156,31 +192,11 @@ def main(argv):
         for topic, data in r.events():
             print(json.dumps({"topic": topic, "data": data}, ensure_ascii=False), flush=True)
         return
-    if cmd == "book":
-        if len(rest) != 2:
-            raise BusError("tzp book ID OUT")
-        it = the_intent(rest[0])
-        spec = (it.get("result") or {}).get("book")
-        if not spec:
-            raise BusError("%s declares no book" % it["id"])
-        if os.path.exists(rest[1]):
-            raise BusError("%s is there already" % rest[1])
-        doc = book.load(os.path.join(intents.tezcatl_home(), "tasks/run", spec["template"] + ".json"))
-        n = book.add_answer(doc, spec, intents.run(it, {}))
-        book.save(doc, rest[1])
-        return show("%d rows in %s" % (n, rest[1]))
-    verb, args = lines.parse(shlex.join(argv))
-    if verb == "intent":
-        return show(intents.run(the_intent(args.get("id", "")), args["params"], confirmed=args.get("confirm") is True))
-    if verb == "table":
-        return table(args)
-    if verb in ("open", "run", "spawn"):
-        args.setdefault("cwd", os.getcwd())
-    if verb in ("shot",) and not args.get("path") and rest:
-        args["path"] = rest[0]
-    if args.get("path"):
-        args["path"] = os.path.abspath(args["path"])
-    show(Remote().ask(verb, **args))
+    if cmd == "table":
+        if not rest:
+            raise BusError("tzp table ID [name=value ...]")
+        return table(rest[0], named(rest[1:]))
+    show(Remote().ask("line", text=shlex.join(argv), cwd=os.getcwd()))
 
 
 if __name__ == "__main__":
