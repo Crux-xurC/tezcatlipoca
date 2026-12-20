@@ -278,6 +278,7 @@ class Window:
         css.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 600)
         self.win = Gtk.ApplicationWindow(application=app, title="tezcatlipoca", default_width=1400, default_height=900)
+        self.win.set_icon_name("tezcatlipoca")      # an icon of that name in your icon theme, if there is one
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.board = Board(self)
         self.said = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
@@ -864,6 +865,7 @@ def skin_file(name):
 
 
 def main(skin, cwd):
+    GLib.set_prgname("tezcatlipoca")        # the window's class: python3 otherwise, and grouped with any other
     failed = []
     app = Gtk.Application(application_id="io.github.crux_xurc.tezcatlipoca", flags=Gio.ApplicationFlags.NON_UNIQUE)
 
