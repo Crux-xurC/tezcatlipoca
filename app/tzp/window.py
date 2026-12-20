@@ -21,11 +21,13 @@ from . import book, intents, lines
 from .bus import Bus, BusError, Later, LIMIT, listen, need, socket_path
 from .picture import Picture
 from .skin import HELP, Skin
+from .xipe import Xipe
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CSS = b"""
 .panel { border: 1px solid #39324f; } .panel.here { border-color: #b99cff; }
 .picture { background: #120a26; }
+.splash { background: radial-gradient(ellipse at center, #e6dff5 0%, #a799d0 45%, #120a26 100%); }
 .name { padding: 0 6px; font-size: 11px; color: #b3a6d9; background: #17112a; } .here > .name { color: #fff; }
 .line { border-radius: 0; min-height: 26px; }
 .said { padding: 2px 8px; font-size: 12px; color: #c9b8e8; background: #17112a; } .said.bad { color: #ff9a8a; }
@@ -95,6 +97,8 @@ class Term:
         """what would be lost by closing it -> its words | None"""
         if not self.pid or self.given:
             return None
+        if (self.spec.get("cmd") or [])[:2] == ["tzp", "table"]:
+            return None             # a table is asked again, nothing of it is lost
         if self.spec.get("cmd"):
             return "%s runs in it" % self.spec["cmd"][0]
         pty = self.view.get_pty()
@@ -284,7 +288,10 @@ class Window:
         self.past, self.at = [], 0
         for w in (self.board, self.said, self.entry):
             outer.append(w)
-        self.win.set_child(outer)
+        self.over = Gtk.Overlay(child=outer)
+        self.win.set_child(self.over)
+        self.splash = None
+        self.greet()
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.key)
         self.win.add_controller(keys)
@@ -301,6 +308,37 @@ class Window:
         if self.panels:
             self.focus(next(iter(self.skin.ids())))
         self.say("%s, then : the line, a number or hjkl a panel, z zoom, = equal" % self.config["lead"])
+
+    def greet(self):
+        """the picture of the start, over the window; it takes no input, and goes by itself or with the first key"""
+        path, shown = self.config["splash"], self.config["splash_seconds"]
+        path = os.path.join(APP, os.path.expanduser(path)) if path else ""
+        if not shown or not os.path.isfile(path):
+            return
+        picture = Gtk.Picture(content_fit=Gtk.ContentFit.SCALE_DOWN, can_shrink=True, hexpand=True, vexpand=True,
+                              margin_start=40, margin_end=40)
+        picture.set_filename(path)
+        self.splash = Gtk.Box(can_target=False)
+        self.splash.add_css_class("splash")
+        self.splash.append(picture)
+        self.over.add_overlay(self.splash)
+        fade = 0.4 if self.win.get_settings().get_property("gtk-enable-animations") else 0
+        began = []
+
+        def tick(_w, clock):
+            began or began.append(clock.get_frame_time())       # counted from the first frame, not from the start
+            left = shown + fade - (clock.get_frame_time() - began[0]) / 1e6
+            if left <= 0:
+                self.ungreet()
+                return False
+            self.splash.set_opacity(min(1, left / fade) if fade else 1)
+            return True
+        self.splash.add_tick_callback(tick)
+
+    def ungreet(self):
+        if self.splash:
+            self.over.remove_overlay(self.splash)
+            self.splash = None
 
     # -- the skin -------------------------------------------------------------------------
     def change(self, skin, force=False):
@@ -444,6 +482,7 @@ class Window:
 
     # -- keys and the line --------------------------------------------------------------
     def key(self, _c, keyval, _code, state):
+        self.ungreet()
         mods = state & Gtk.accelerator_get_default_mod_mask()
         typing = self.entry.has_focus() or isinstance(self.win.get_focus(), Gtk.Text)
         if self.leading:
@@ -530,7 +569,8 @@ class Window:
         v("spawn", self.v_spawn, "panel, cmd=[...], cwd: a command in an empty terminal panel")
         v("open", self.v_open, "place=<path>[:line[:col]]: in the Kakoune of this window")
         v("intent", self.v_intent, "id, params, confirm: in the Emacs without a window")
-        v("table", self.v_table, "id, params: an intent's answer in VisiData (the panel table)")
+        v("xipe", self.v_xipe, "text: a line to Xipe Totec as it is (typed in the panel xipe, if there is one)")
+        v("table", self.v_table, "id, params: an intent's answer, or xipe:functions, xipe:rows, xipe:classes, xipe:<method>, in VisiData (the panel table)")
         v("run", self.v_run, "book=<path>: its rows one by one")
         v("stop", self.v_stop, "the running book: stop in every empty status")
         v("show", lambda a, c: self.pictures(a)[0].show(self.find(need(a, "scene"))), "scene=<activity.json>, panel")
@@ -580,6 +620,23 @@ class Window:
             try:
                 out = (True, intents.run(it, a.get("params") or {}, a.get("cwd") or self.cwd, str(a.get("confirm")) == "True"))
             except (BusError, OSError) as e:
+                out = (False, str(e))
+            GLib.idle_add(lambda: later.settle(*out) and False)
+        threading.Thread(target=work, daemon=True).start()
+        return later
+
+    def v_xipe(self, a, _c):
+        text = str(need(a, "text"))
+        talks = self.panels.get("xipe")
+        if talks and talks.kind == "term" and talks.pid:
+            return talks.send(text + "\r")
+        later = Later()
+
+        def work():
+            try:
+                said, ok = Xipe().line(text)
+                out = (ok, said)
+            except (BusError, OSError, ValueError) as e:
                 out = (False, str(e))
             GLib.idle_add(lambda: later.settle(*out) and False)
         threading.Thread(target=work, daemon=True).start()

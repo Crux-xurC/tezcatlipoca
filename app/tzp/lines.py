@@ -12,6 +12,9 @@ WORDS = {
 
 
 def parse(line):
+    verb, _, rest = line.strip().partition(" ")
+    if verb == "xipe":          # what follows is Xipe Totec's, unread, its quotes too
+        return "xipe", {"text": rest.strip()}
     try:
         words = shlex.split(line)
     except ValueError as e:

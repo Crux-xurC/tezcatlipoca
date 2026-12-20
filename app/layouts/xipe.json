@@ -1,0 +1,7 @@
+{ "name": "xipe", "axis": "h", "ratio": [1, 1],
+  "columns": [
+    [ { "id": "edit", "ratio": 3, "editor": "kakoune", "cmd": ["kak", "-s", "{session}", "-e", "rename-client tzp"] },
+      { "id": "xipe", "ratio": 2, "cmd": ["tzp", "xipe"] } ],
+    [ { "id": "classes", "ratio": 2, "cmd": ["tzp", "table", "xipe:classes"] },
+      { "id": "functions", "ratio": 3, "cmd": ["tzp", "table", "xipe:functions"] },
+      { "id": "rows", "ratio": 3, "cmd": ["tzp", "table", "xipe:rows"] } ] ] }

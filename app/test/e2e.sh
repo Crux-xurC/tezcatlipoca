@@ -6,9 +6,14 @@ export PATH=${TZP_BIN:-$A/bin}:$PATH TZP_SOCKET=$S/run/bus.sock TZP_EMACS_SERVER
   GSK_RENDERER=cairo GDK_BACKEND=x11 SHELL=/bin/sh; unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XMODIFIERS
 export GTK_IM_MODULE=gtk-im-context-simple   # your input method is not typed into
 [ -n "$TZP_BIN" ] && unset GTK_PATH GI_TYPELIB_PATH PYTHONPATH GDK_PIXBUF_MODULE_FILE TZP_ENV_BEFORE
+# Xipe Totec: a store and a port of this test's own, set before anything starts (a panel gets the window's environment), so
+# that nothing here can reach the one you work with
+export XIPE_TOTEC_STATE_DIR=$S/xipe XIPE_TOTEC_LSP=off MIX_HOME=$S/mix; unset XIPE_TOTEC_LSP_RELAY XIPE_TOTEC_LSP_FS_ROOT
+XIPE_TOTEC_PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])") || exit 1
+export XIPE_TOTEC_PORT TZP_XIPE_URL=ws://127.0.0.1:$XIPE_TOTEC_PORT/
 bad=0
-check() { local n=0; until eval "$2" >/dev/null 2>&1; do n=$((n+1)); if [ $n -gt 100 ]; then echo "FAIL $1"; bad=1; return 1; fi; sleep 0.05; done; echo "ok   $1"; }
-end() { tzp emacs stop; kill $W $T $X 2>/dev/null; wait; [ -n "$KEEP" ] && echo "kept: $S" || rm -rf "$S"; }
+check() { local n=0; until eval "$2" >/dev/null 2>&1; do n=$((n+1)); if [ $n -gt 100 ]; then echo "FAIL $1"; bad=1; [ -n "$SEE" ] && for p in $SEE; do echo "-- $p"; tzp read $p | grep -v "^ *$" | cat -v | cut -c1-150; done; return 1; fi; sleep 0.05; done; echo "ok   $1"; }
+end() { tzp emacs stop; [ -n "$XP" ] && kill $XP 2>/dev/null; kill $W $T $X 2>/dev/null; wait; [ -n "$KEEP" ] && echo "kept: $S" || rm -rf "$S"; }
 trap end EXIT
 Xvfb -displayfd 3 -screen 0 1400x900x24 3>"$S/display" 2>/dev/null & X=$!
 git init -q "$S/repo"; cd "$S/repo" || exit 1; git config user.name t; git config user.email t@example.invalid
@@ -75,6 +80,46 @@ tzp skin! del shell2 >/dev/null; check "skin! del closes it" '! tzp panels | gre
 check "an editor is not closed either" 'tzp skin del edit 2>&1 | grep -q "kak runs"'
 tzp skin read mine >/dev/null; check "skin read: the sizes saved, without the zoom" 'tzp skin | grep -q "^h 1,3 | edit:3 shell:2 | picture:2 table:3" && [ "$(pid shell)" = '"$was"' ]'
 win=$(xdotool search --name "^tezcatlipoca$" | tail -1); xdotool windowfocus --sync "$win"
+if command -v xipe >/dev/null; then       # your Xipe Totec's program, with a store, a port and a project of its own
+  mkdir -p "$S/xipe" "$S/calc/lib"; printf 'defmodule Calc.MixProject do\n  use Mix.Project\n  def project, do: [app: :calc, version: "0.1.0"]\nend\n' >"$S/calc/mix.exs"
+  printf 'defmodule Calc do\n  def add(a, b), do: a + b\n\n  def twice(a), do: a * 2\nend\n' >"$S/calc/lib/calc.ex"
+  xipe choice project "$S/calc" >"$S/xipe.log" 2>&1 && xipe scan >>"$S/xipe.log" 2>&1
+  xipe start >>"$S/xipe.log" 2>&1 &
+  check "Xipe Totec of its own" '[ -s $S/xipe/session.json ] && tzp xipe version' || tail "$S/xipe.log"
+  XP=$(python3 -c "import json;print(json.load(open('$S/xipe/session.json'))['os_pid'])")
+  node() { tzp xipe do card/list >/dev/null; tzp xipe show | awk -v f="$1" '$1=="node" && $3==f {print $2}'; }
+  add=$(node Calc.add/2); twice=$(node Calc.twice/1)
+  tzp xipe do effect/propose "id=$add" effect=pure 'reason=only + [31mred' >/dev/null; tzp xipe do effect/propose "id=$twice" effect=pure reason=mult >/dev/null
+  tzp skin! read xipe >/dev/null; export -f node; effect() { tzp xipe show | grep -q "$1  effect=$2"; }; export -f effect
+  SEE="edit classes functions rows"
+  # before any key: the panels must be at this test's project, or nothing more is done
+  check "the panels reach the test's own project" 'tzp read xipe | tr -d "\n" | grep -qF "$S/calc"' || { echo "STOP: not the test's project"; exit 1; }
+  check "the classes waiting, in VisiData" 'tzp read classes | grep -q "Calc.add/2.*proposed.*only +" && tzp read functions | grep -q Calc.twice'
+  at_editor() { rm -f "$S/at"; echo "eval -client tzp %{ nop %sh{ echo \"\$kak_buffile:\$kak_cursor_line\" >'$S/at' } }" | kak -p "tzp-$W"; sleep 0.1; cat "$S/at"; }
+  tzp focus classes; tzp send classes "$(printf '\r')" enter=false; check "Enter opens the definition" 'at_editor | grep -q "/calc/lib/calc.ex:2$"'
+  key() { tzp send "$1" "$(printf "$2")" enter=false; }
+  key functions '\033n'; check "Alt+n asks each argument" 'tzp read functions | grep -q "argument 1 of 2"'; key functions '20\r'
+  check "and the next" 'tzp read functions | grep -q "argument 2 of 2"'; key functions '22\r'; check "a new calc row" 'tzp xipe show | grep -q "Calc.add/2  args=.\"20\", \"22\""'
+  key rows '\022'; check "the rows, asked again" 'tzp read rows | grep -q "Calc.add/2 (20, 22) → (not evaluated)"'
+  key rows '\033e'; check "a class only proposed is not evaluated" 'tzp read rows | grep -qi "not evaluated:"' && check "nor its row" '! tzp xipe show | grep "^row" | grep -qF "]  42"'
+  key classes '\033a'; check "approving asks first" 'tzp read classes | grep -q "approve Calc.add/2 as pure"'
+  key classes 'n'; tzp xipe do effect/propose "id=$add" effect=reads 'reason=another' >/dev/null
+  check "no is no" '! tzp read classes | grep -q "approve Calc.add/2 as"'
+  key classes '\033a'; check "asked again" 'tzp read classes | grep -q "approve Calc.add/2 as pure"'; key classes 'y'
+  check "a proposal changed since is not approved" 'tzp read classes | grep -q "changed since"'; check "it waits still" 'tzp xipe do card/list | grep -q "another"'
+  key classes '\022'; check "seen again" 'tzp read classes | grep -q another'
+  key classes '\033a'; check "asked as it is now" 'tzp read classes | grep -q "approve Calc.add/2 as reads"'; key classes 'y'
+  check "approved by a person: it waits no more" '! tzp read classes | grep -q "Calc.add/2.*another" && tzp read classes | grep -q "Calc.twice"'
+  key rows '\033e'; check "and its row is evaluated" 'tzp read rows | grep -q "(20, 22) → 42"'
+  tzp skin add 2 table >/dev/null; tzp spawn panel=table cmd="tzp table xipe:record/discard all=true"
+  tzp focus table; tzp skin zoom >/dev/null
+  check "a method that throws away is no table" 'tzp read table | tr -d "\n" | grep -q "not shown as a table"'
+  tzp xipe version >"$S/v"; tzp send xipe version; check "the dialogue in its panel" 'tzp read xipe | grep -qF "$(head -1 $S/v)"'
+  [ -n "$SHOT" ] && tzp shot "$SHOT-xipe.png" >/dev/null
+  tzp skin! read mine >/dev/null; SEE=
+else
+  echo "--   no xipe on PATH: its tables are not checked"
+fi
 F12=96   # its keycode: by name, xdotool presses Alt with it on this keyboard
 xdotool key $F12 colon; xdotool type "skin main 1,1"; xdotool key Return; check "typed in the line" 'tzp skin | grep -q "^h 1,1"'
 xdotool type "skin equal"; xdotool key Return; check "the line keeps the keys for the next" 'tzp skin | grep -q "edit:1 shell:1\|picture:1 table:1"'

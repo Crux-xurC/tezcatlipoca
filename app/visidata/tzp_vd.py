@@ -7,7 +7,7 @@ import subprocess
 
 from visidata import Column, ItemColumn, Sheet, TextSheet, VisiData, vd
 
-from tzp import intents
+from tzp import intents, xipe_sheets
 from tzp.bus import BusError, Remote
 
 
@@ -15,6 +15,14 @@ def near(path, cwd):
     if not isinstance(path, str) or not path.startswith(cwd.rstrip("/") + "/"):
         return path
     return os.path.relpath(path, cwd)
+
+
+vd.options.motd_url = ""      # nothing is fetched from outside to show a table
+
+
+@VisiData.api
+def domotd(vd):
+    """no message of the day"""
 
 
 class TzpSheet(Sheet):
@@ -123,11 +131,20 @@ def sub(parent, ident, params):
 
 @VisiData.api
 def open_tzp(vd, p):
+    vd.statuses.clear()         # the notices of the start would lie over the rows (Ctrl+P has them)
+    with p.open(encoding="utf-8") as h:
+        ask = json.load(h)
+    if ask["id"].startswith("xipe:"):
+        return xipe_sheets.sheet(ask, p)
     return TzpSheet(p.base_stem, source=p)
 
 
 # every key an intent declares, once; which of them this table has is looked up when one is pressed
-for k in sorted({k for it in intents.load().values() for k in ((it.get("result") or {}).get("table") or {}).get("keys", {})}):
+try:
+    declared = intents.load()
+except BusError:            # Xipe Totec's tables need none of tezcatl's files
+    declared = {}
+for k in sorted({k for it in declared.values() for k in ((it.get("result") or {}).get("table") or {}).get("keys", {})}):
     TzpSheet.addCommand("Alt+" + k, "tzp-key-" + k, "press(%r)" % k, "the intent's key " + k)
 TzpSheet.addCommand("Enter", "tzp-enter", "press('Enter')", "the row's file, or the intent's enter")
 TzpSheet.addCommand("Alt+?", "tzp-keys", "keys()", "the intent's keys")

@@ -31,7 +31,24 @@ order in it, from 1. What runs in a panel goes on when it moves or changes its s
 | `skin save [name]` / `skin read <name>` / `skin list` | kept in `~/.local/state/tezcatlipoca/skins/` |
 | `skin window 1400x900\|max\|full\|normal` | the window itself |
 
-Your settings (`lead`, `line`: `always` or `lead`, `font`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.
+Your settings (`lead`, `line`: `always` or `lead`, `font`, `splash`: the picture of the start or `""`, `splash_seconds`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.
+
+## Xipe Totec
+
+`xipe start` runs apart from the window, and is asked directly (`ws://127.0.0.1:<port>/`: `TZP_XIPE_URL`, else the session
+running, else `XIPE_TOTEC_PORT`, else 4200); tezcatl's relay is not needed for it. `skin read xipe` is a window of its tables, the
+editor and its dialogue; `skin add functions` (`rows`, `classes`, `xipe`) puts one into the skin you have.
+
+| Line | |
+|---|---|
+| `xipe <line>` | the line as it is, its quotes too: typed in the panel `xipe` if there is one, else its answer is said. `tzp xipe` alone is the dialogue |
+| `table xipe:functions` | `Alt+n` a new calc row, `Alt+r` its rows, `Alt+c` classify |
+| `table xipe:rows` | `Alt+e` evaluate, `Alt+i` change the arguments and evaluate, `Alt+x` remove |
+| `table xipe:classes` | what waits for a person, with the agent's reason: `Alt+a` approves the row, or the rows selected, all or none, after a yes |
+| `table xipe:<method> [name=value]` | the answer of a method that only reads |
+
+`Enter` opens the definition, `Ctrl+R` asks again (a table does not follow changes by itself), `Alt+?` says the keys. If a class, its
+reason or its place is no longer what the table shows, the approval is refused: ask again and read it.
 
 | Part | File |
 |---|---|
@@ -42,11 +59,12 @@ Your settings (`lead`, `line`: `always` or `lead`, `font`, `panels`) go in `~/.c
 | run_table: tezcatl's books and templates; `input` is a terminal panel, or `t` for a line of the bus | `tzp/book.py` |
 | `activity.json` version 1, and 2 (`match`, `set`, `group`, `fly`) | `tzp/activity.py`, `tzp/picture.py` |
 | the skin: sizes, places, its lines | `tzp/skin.py` |
+| Xipe Totec: its WebSocket, dialogue and rows; its tables | `tzp/xipe.py`, `tzp/xipe_sheets.py` |
 | the window | `tzp/window.py`, `layouts/` |
 
 **Whoever can open the socket can type into your terminals**: it is for programs run as you, as your shell is.
 
-Not there: juncture, task_table, markdown, Xipe Totec's tables and approval, `insert-if` in a book, intents of the kind
+Not there: juncture, task_table, markdown, Xipe Totec's graph as a picture, `insert-if` in a book, intents of the kind
 `keys`. Git asking for a password fails, since nobody sees that Emacs (use an ssh agent).
 
-Tests: `python3 test/test_core.py`; `nix run .#e2e` (a virtual display, an Emacs and a repository of its own; `app/test/e2e.sh` in `nix develop` for the files here).
+Tests: `python3 test/test_core.py`; `nix run .#e2e` (a virtual display, an Emacs, a repository and, if `xipe` is on PATH, a Xipe Totec of its own; `app/test/e2e.sh` in `nix develop` for the files here).

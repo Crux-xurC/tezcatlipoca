@@ -45,7 +45,7 @@
 
       e2e = pkgs.writeShellApplication {
         name = "tezcatlipoca-e2e";
-        runtimeInputs = [ tezcatlipoca pkgs.xorg-server pkgs.xdotool pkgs.git pkgs.python3 pkgs.procps ];
+        runtimeInputs = [ tezcatlipoca pkgs.kakoune pkgs.xorg-server pkgs.xdotool pkgs.git pkgs.python3 pkgs.procps ];
         text = "TZP_BIN=${tezcatlipoca}/bin exec bash ${./app/test/e2e.sh}";
       };
     in

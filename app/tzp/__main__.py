@@ -2,6 +2,7 @@
 import glob
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import time
 
 from . import book, intents, lines
 from .bus import BusError, Remote
+from .xipe import Xipe, talk
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELP = """tzp window [--skin NAME|FILE] [--cwd DIR]  the window
@@ -17,6 +19,8 @@ tzp skin[!] ...                          sizes and places of its panels (tzp ski
 tzp emacs start|stop|status              the Emacs without a window that runs the intents
 tzp intent[!] ID [name=value ...]        an intent here, its answer as JSON (! : one that discards)
 tzp table ID [name=value ...]            an intent's answer in VisiData, in this terminal
+tzp table xipe:functions|xipe:rows|xipe:classes|xipe:METHOD [name=value ...]   Xipe Totec's tables
+tzp xipe [LINE]                          a line to Xipe Totec as it is; none: the dialogue, in this terminal
 tzp book ID OUT                          an intent's answer as a run book (its result.book), to look at and then run
 tzp tail NAME PATH [--key FIELD]         a JSON-lines file (or the newest of a directory) as events record:NAME/<FIELD's value>
 tzp listen TOPIC ...                     what the bus tells, a line each
@@ -68,14 +72,13 @@ def the_intent(ident):
 
 
 def table(args):
-    it = the_intent(args["id"])
-    spec = (it.get("result") or {}).get("table")
-    if not spec:
-        raise BusError("%s declares no table" % it["id"])
+    ident = args.get("id", "")
+    if not ident.startswith("xipe:") and not (the_intent(ident).get("result") or {}).get("table"):
+        raise BusError("%s declares no table" % ident)
     with tempfile.TemporaryDirectory(prefix="tzp-") as d:
-        p = os.path.join(d, it["id"] + ".tzp")
+        p = os.path.join(d, re.sub(r"[^A-Za-z0-9._-]", "_", ident) + ".tzp")
         with open(p, "w", encoding="utf-8") as h:
-            json.dump({"id": it["id"], "params": args["params"], "cwd": os.getcwd()}, h)
+            json.dump({"id": ident, "params": args["params"], "cwd": os.getcwd()}, h)
         env = dict(os.environ, PYTHONPATH=APP)
         return subprocess.call(["vd", "--config", os.path.join(APP, "visidata/tzp_vd.py"), p], env=env)
 
@@ -129,6 +132,12 @@ def main(argv):
         return window.main(option(rest, "--skin", "default"), os.path.abspath(option(rest, "--cwd", ".")))
     if cmd == "emacs":
         return emacs(rest[0] if rest else "status")
+    if cmd == "xipe":
+        if not rest:
+            return talk()
+        said, ok = Xipe().line(rest[0] if len(rest) == 1 else shlex.join(rest))
+        print(said.rstrip("\n"))
+        return 0 if ok else 1
     if cmd == "tail":
         return tail(rest)
     if cmd == "listen":
