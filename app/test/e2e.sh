@@ -11,6 +11,7 @@ export GTK_IM_MODULE=gtk-im-context-simple   # your input method is not typed in
 export XIPE_TOTEC_STATE_DIR=$S/xipe XIPE_TOTEC_LSP=off MIX_HOME=$S/mix; unset XIPE_TOTEC_LSP_RELAY XIPE_TOTEC_LSP_FS_ROOT
 XIPE_TOTEC_PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])") || exit 1
 export XIPE_TOTEC_PORT TZP_XIPE_URL=ws://127.0.0.1:$XIPE_TOTEC_PORT/
+unset KILLRING_DIR KILLRING_MAX JUNCTURE_DIR      # in XDG_STATE_HOME, above
 bad=0
 check() { local n=0; until eval "$2" >/dev/null 2>&1; do n=$((n+1)); if [ $n -gt 100 ]; then echo "FAIL $1"; bad=1; [ -n "$SEE" ] && for p in $SEE; do echo "-- $p"; tzp read $p | grep -v "^ *$" | cat -v | cut -c1-150; done; return 1; fi; sleep 0.05; done; echo "ok   $1"; }
 end() { tzp emacs stop; [ -n "$XP" ] && kill $XP 2>/dev/null; kill $W $T $X 2>/dev/null; wait; [ -n "$KEEP" ] && echo "kept: $S" || rm -rf "$S"; }
@@ -125,6 +126,20 @@ xdotool key $F12 colon; xdotool type "skin main 1,1"; xdotool key Return; check 
 xdotool type "skin equal"; xdotool key Return; check "the line keeps the keys for the next" 'tzp skin | grep -q "edit:1 shell:1\|picture:1 table:1"'
 xdotool key Up Up Return; xdotool key Escape $F12 z; check "its past, and the lead key's z" 'tzp skin | grep -q ":10"'
 xdotool key $F12 z; check "z again" '! tzp skin | grep -q ":10"'
+last() { tzp read "$1" | grep -v "^ *$" | tail -1; }      # the screen's last line with something on it
+tzp send shell 'clear; echo pick""me'; check "a word to copy" '[ "$(tzp read shell | head -1)" = pickme ]'
+check "nothing selected is said" 'tzp selection shell 2>&1 | grep -q "nothing is selected"'
+tzp focus shell; set -- $(rect shell); xdotool mousemove $(( $1 + 25 )) $(( $2 + 27 )) click --repeat 2 --delay 60 1
+check "the selected text" '[ "$(tzp selection shell)" = pickme ]'
+xdotool key $F12 y; check "the lead key's y: into the kill ring" '[ "$(killring get)" = pickme ]'
+killring add "$(printf 'echo two\necho lines')"; killring add 'echo pas""ted'
+xdotool key $F12 p; check "the lead key's p pastes the newest" 'tzp read shell | grep -qF "echo pas\"\"ted"'; xdotool key Return; check "and only Return runs it" 'tzp read shell | grep -qx pasted'
+xdotool key $F12 v; check "the desktop's clipboard has it too" 'last shell | grep -q "pickme$"'; xdotool key ctrl+u
+tzp skin add 1 killring >/dev/null; check "the kill ring as a panel" 'tzp read killring | grep -q "echo two⏎echo lines"'
+[ -n "$SHOT" ] && tzp shot "$SHOT-killring.png" >/dev/null
+tzp focus shell; tzp focus killring; xdotool key P; check "taken from it, pasted where you came from" 'last shell | grep -qF "echo pas\"\"ted" && tzp panels | python3 -c "import json,sys;sys.exit(not json.load(sys.stdin)[\"shell\"][\"here\"])"'
+check "and removed" '! killring list | grep -q pas'; xdotool key ctrl+u; tzp skin! del killring >/dev/null
+printf given | tzp paste shell; check "tzp paste" 'last shell | grep -q given'; xdotool key ctrl+u
 set -- $(rect edit); xdotool mousemove $(( $1 + $3 + 2 )) 300 mousedown 1 mousemove_relative -- -200 0 mousemove_relative -- -100 0 mouseup 1
 check "a border dragged" '[ $(wide edit) -lt 450 ]'
 [ -n "$SHOT" ] && tzp shot "$SHOT-skin.png" >/dev/null

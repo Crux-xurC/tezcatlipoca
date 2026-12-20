@@ -23,11 +23,14 @@
         buildInputs = [ pkgs.gtk4 pkgs.vte-gtk4 pkgs.librsvg python ];
         dontBuild = true;
         dontWrapGApps = true;
+        postPatch = "patchShebangs tools";      # the tests run it as it is run
         doCheck = true;
-        checkPhase = "python3 test/test_core.py";
+        nativeCheckInputs = [ pkgs.kakoune ];
+        checkPhase = "python3 test/test_core.py && python3 test/test_juncture.py && python3 test/test_killring.py";
         installPhase = ''
           mkdir -p $out/share/tezcatlipoca $out/bin
-          cp -r bin emacs layouts scenes tzp visidata $out/share/tezcatlipoca/
+          cp -r bin emacs layouts scenes tools tzp visidata $out/share/tezcatlipoca/
+          ln -s $out/share/tezcatlipoca/tools/{juncture,killring} $out/bin/
         '';
         # The person's environment is kept first (TZP_ENV_BEFORE): a panel's program gets that one, not GTK's of here.
         # Kakoune and VisiData come last on PATH, so the person's own are used when there are any.

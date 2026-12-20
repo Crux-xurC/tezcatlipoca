@@ -7,7 +7,7 @@ from .bus import BusError
 # the words without a key, by position
 WORDS = {
     "send": ["to", "text"], "open": ["place"], "focus": ["panel"], "close": ["panel"], "intent": ["id"],
-    "table": ["id"], "read": ["panel"], "show": ["scene"], "shot": ["path"], "run": ["book"], "publish": ["topic", "data"],
+    "table": ["id"], "read": ["panel"], "selection": ["panel"], "paste": ["panel"], "show": ["scene"], "shot": ["path"], "run": ["book"], "publish": ["topic", "data"],
 }
 
 

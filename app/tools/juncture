@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""juncture: points kept of a file's whole text, as a tree -- for any editor, or none.
+
+juncture set FILE            put the file in the index; its text is the start, j0 (nothing when it is in)
+juncture point FILE [-m NOTE]  the text now as a point, a child of the current one (the same text makes none)
+juncture back FILE           to the parent of the current point
+juncture forward FILE        to the child taken last
+juncture go FILE ID          to that point
+juncture tree FILE           the points
+juncture cat FILE [ID]       a point's text (the current one's)
+juncture diff FILE [ID [ID]] the current point, or that one, against the file; or two points
+juncture list                the files in the index
+juncture forget FILE         the points of the file thrown away; the file itself stays
+
+back, forward and go write FILE, after keeping its text as a point if it is not one: no edit is lost by moving.
+With --pipe, the text now is read from stdin and the text to have is written to stdout, always (the same text when
+nothing moved); FILE itself is neither read nor written, and what happened is said on stderr. That is for an editor's
+unsaved text.
+
+Kept in $JUNCTURE_DIR, else $XDG_STATE_HOME/juncture (~/.local/state/juncture), readable by you only.
+JUNCTURE_SLOTS (100): points a file; past it the oldest goes, never j0 nor the current one."""
+import argparse
+import contextlib
+import difflib
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+
+class Refused(Exception):
+    pass
+
+
+def root():
+    return os.environ.get("JUNCTURE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "juncture")
+
+
+def read(path):
+    with open(path, "rb") as h:
+        return h.read()
+
+
+def write(path, data, mode=0o600):
+    """whole or not at all"""
+    fd, tmp = tempfile.mkstemp(prefix=".juncture-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "wb") as h:
+            h.write(data)
+            h.flush()
+            os.fsync(h.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+@contextlib.contextmanager
+def locked():
+    os.makedirs(root(), mode=0o700, exist_ok=True)
+    with open(os.path.join(root(), ".lock"), "w") as h:
+        fcntl.flock(h, fcntl.LOCK_EX)
+        yield
+
+
+class Tree:
+    def __init__(self, path):
+        self.path = os.path.realpath(path)
+        self.dir = os.path.join(root(), hashlib.sha256(os.fsencode(self.path)).hexdigest()[:24])
+        self.index = os.path.join(self.dir, "index.json")
+        self.doc = json.loads(read(self.index)) if os.path.exists(self.index) else None
+
+    @property
+    def nodes(self):
+        return self.doc["nodes"]
+
+    @property
+    def current(self):
+        return self.doc["current"]
+
+    def need(self):
+        if not self.doc:
+            raise Refused("%s is not set: juncture set" % self.path)
+
+    def save(self):
+        write(self.index, json.dumps(self.doc, ensure_ascii=False, indent=1).encode("utf-8", "surrogateescape"))
+
+    def text(self, i):
+        if i not in self.nodes:
+            raise Refused("no point %s" % i)
+        return read(os.path.join(self.dir, i))
+
+    def set(self, text, note=""):
+        if self.doc:
+            return False
+        os.makedirs(self.dir, mode=0o700, exist_ok=True)
+        write(os.path.join(self.dir, "j0"), text)
+        self.doc = {"path": self.path, "current": "j0", "next": 1, "nodes": {"j0": {"parent": None, "last": None, "at": time.time(), "note": note}}}
+        self.save()
+        return True
+
+    def point(self, text, note=""):
+        """-> (the id made, or None when the text is the current point's; the ids that went)"""
+        if self.set(text, note):
+            return "j0", []
+        if self.text(self.current) == text:
+            return None, []
+        i, parent = "j%d" % self.doc["next"], self.current
+        write(os.path.join(self.dir, i), text)
+        self.nodes[i] = {"parent": parent, "last": None, "at": time.time(), "note": note}
+        self.nodes[parent]["last"] = i
+        self.doc["current"], self.doc["next"] = i, self.doc["next"] + 1
+        gone = self.evict()
+        self.save()
+        for g in gone:
+            os.unlink(os.path.join(self.dir, g))
+        return i, gone
+
+    def evict(self):
+        """past the bound the oldest goes; its children hang on its parent, so the tree keeps its one root"""
+        try:
+            slots = max(2, int(os.environ.get("JUNCTURE_SLOTS", "100")))
+        except ValueError:
+            raise Refused("JUNCTURE_SLOTS is a number")
+        gone = []
+        for i in sorted(self.nodes, key=number):
+            if len(self.nodes) <= slots:
+                break
+            if i in ("j0", self.current):
+                continue
+            n = self.nodes.pop(i)
+            for c in self.nodes.values():
+                if c["parent"] == i:
+                    c["parent"] = n["parent"]
+            if self.nodes[n["parent"]]["last"] == i:
+                self.nodes[n["parent"]]["last"] = n["last"]
+            gone.append(i)
+        return gone
+
+    def to(self, i):
+        """the current point; the ones above it remember the way, which is where forward goes"""
+        self.doc["current"] = i
+        while self.nodes[i]["parent"]:
+            self.nodes[self.nodes[i]["parent"]]["last"] = i
+            i = self.nodes[i]["parent"]
+        self.save()
+
+    def draw(self):
+        kids = {}
+        for i in sorted(self.nodes, key=number):
+            kids.setdefault(self.nodes[i]["parent"], []).append(i)
+        out, todo = [self.path], [("j0", "", True)]
+        while todo:
+            i, lead, last = todo.pop()
+            n = self.nodes[i]
+            out.append("%s%s%s  %s%s%s" % (lead, "└── " if last else "├── ", i, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(n["at"])),
+                                           "  " + n["note"] if n["note"] else "", "  ← current" if i == self.current else ""))
+            below = kids.get(i, [])
+            todo += [(c, lead + ("    " if last else "│   "), c == below[-1]) for c in reversed(below)]
+        return "\n".join(out)
+
+
+def number(i):
+    return int(i[1:])
+
+
+def file_text(path):
+    try:
+        return read(path)
+    except OSError as e:
+        raise Refused("%s: %s" % (path, e.strerror))
+
+
+def move(t, a, now):
+    """-> (the text to have or None, what is said, whether it went where it was asked)"""
+    t.need()
+    kept, gone = t.point(now) if now is not None else (None, [])
+    past = (" (the edits were kept as %s)" % kept if kept else "") + dropped(gone)
+    at = t.current
+    dest = a.id if a.op == "go" else t.nodes[at]["parent"] if a.op == "back" else t.nodes[at]["last"]
+    if dest is None:
+        return None, ("at the start, j0" if a.op == "back" else "no point ahead of " + at) + past, False
+    if dest not in t.nodes:
+        return None, "no point %s%s" % (dest, past), False
+    text = t.text(dest)
+    if not a.pipe and text != now:
+        real = t.path
+        write(real, text, os.stat(real).st_mode & 0o7777 if now is not None else 0o644)
+    t.to(dest)
+    return text, ("at %s already" % at if dest == at else "%s → %s" % (at, dest)) + past, True
+
+
+def dropped(gone):
+    return "; dropped %s (JUNCTURE_SLOTS)" % ", ".join(gone) if gone else ""
+
+
+def compare(t, ids, path):
+    sides = [(i, t.text(i)) for i in ids or [t.current]]
+    if len(sides) == 1:
+        sides.append((path, file_text(path)))
+    (a, x), (b, y) = [(n, s.decode("utf-8", "surrogateescape").splitlines(True)) for n, s in sides]
+    for line in difflib.unified_diff(x, y, a, b):
+        yield line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+
+
+def run(a, now, out):
+    """what is asked of one file -> (the text to have or None, what is said, ok)"""
+    t = Tree(a.file)
+    if a.op in ("set", "point"):
+        note = " ".join("".join(c if c.isprintable() else " " for c in getattr(a, "note", "")).split())
+        text = now if a.pipe else file_text(t.path)
+        if a.op == "set":
+            return None, "set: j0 is the text now" if t.set(text) else "already set (current %s)" % t.current, True
+        i, gone = t.point(text, note)
+        return None, (i or "the text is %s already: no new point" % t.current) + dropped(gone), True
+    if a.op in ("back", "forward", "go"):
+        return move(t, a, now if a.pipe else read(t.path) if os.path.exists(t.path) else None)
+    t.need()
+    if a.op == "tree":
+        return None, t.draw(), True
+    if a.op == "cat":
+        out.write(t.text(a.id or t.current))
+    elif a.op == "diff":
+        out.write("".join(compare(t, a.ids, a.file)).encode("utf-8", "surrogateescape"))
+    elif a.op == "forget":
+        shutil.rmtree(t.dir)
+        return None, "forgotten: %d points of %s" % (len(t.nodes), t.path), True
+    return None, "", True
+
+
+def listed():
+    for d in sorted(os.listdir(root())):
+        p = os.path.join(root(), d, "index.json")
+        if os.path.exists(p):
+            doc = json.loads(read(p))
+            yield "%s  %d points, current %s" % (doc["path"], len(doc["nodes"]), doc["current"])
+
+
+def arguments(argv):
+    p = argparse.ArgumentParser(prog="juncture", usage="juncture set|point|back|forward|go|tree|cat|diff|list|forget FILE ...",
+                                description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ops = p.add_subparsers(dest="op", required=True, help=argparse.SUPPRESS)
+    for op in "set point back forward go tree cat diff list forget".split():
+        o = ops.add_parser(op)
+        if op != "list":
+            o.add_argument("file", metavar="FILE")
+        if op in ("set", "point", "back", "forward", "go"):
+            o.add_argument("--pipe", action="store_true")
+        if op == "point":
+            o.add_argument("-m", dest="note", default="", metavar="NOTE")
+        if op in ("go", "cat"):
+            o.add_argument("id", metavar="ID", nargs=None if op == "go" else "?")
+        if op == "diff":
+            o.add_argument("ids", metavar="ID", nargs="*")
+    a = p.parse_args(argv)
+    if len(getattr(a, "ids", [])) > 2:
+        p.error("diff: two points at most")
+    return a
+
+
+def main(argv):
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding="utf-8", errors="surrogateescape")
+    a = arguments(argv)
+    pipe = getattr(a, "pipe", False)
+    now = sys.stdin.buffer.read() if pipe else None
+    text, said, ok = None, "", False
+    try:
+        with locked():
+            if a.op == "list":
+                said, ok = "\n".join(listed()), True
+            else:
+                text, said, ok = run(a, now, sys.stdout.buffer)
+    except (Refused, OSError, ValueError, KeyError) as e:
+        said = "! %s" % e
+    finally:
+        if pipe:                # whatever happened: an editor puts what comes out in place of its text
+            sys.stdout.buffer.write(now if text is None else text)
+            sys.stdout.buffer.flush()
+    if said:
+        print("juncture: " + said if pipe else said, file=sys.stderr if pipe or not ok else sys.stdout)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except BrokenPipeError:
+        os._exit(1)

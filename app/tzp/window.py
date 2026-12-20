@@ -267,6 +267,7 @@ class Window:
         self.config = settings()
         self.font = self.config["font"]
         self.panels, self.boxes, self.names, self.here, self.running = {}, {}, {}, None, None
+        self.was = None             # the terminal before the one here
         self.skin = Skin({"columns": [[]]})
         first = Skin(read_json(skin_file(skin)))
         self.bus = Bus()
@@ -307,7 +308,7 @@ class Window:
         self.win.present()
         if self.panels:
             self.focus(next(iter(self.skin.ids())))
-        self.say("%s, then : the line, a number or hjkl a panel, z zoom, = equal" % self.config["lead"])
+        self.say("%s, then : the line, a number or hjkl a panel, z zoom, = equal, y copy, p paste, v the clipboard" % self.config["lead"])
 
     def greet(self):
         """the picture of the start, over the window; it takes no input, and goes by itself or with the first key"""
@@ -459,6 +460,8 @@ class Window:
             return
         if self.here in self.boxes:
             self.boxes[self.here].remove_css_class("here")
+            if self.here != ident and self.panels[self.here].kind == "term":
+                self.was = self.here
         self.here = ident
         self.boxes[ident].add_css_class("here")
 
@@ -498,6 +501,8 @@ class Window:
                 self.entry.grab_focus()
             elif ch.isdigit() and 0 < int(ch) <= len(names):
                 self.focus(names[int(ch) - 1])
+            elif ch in COPY:
+                getattr(self, COPY[ch])()
             elif words:
                 self.line("skin " + words, self.tell)
             return True
@@ -566,6 +571,8 @@ class Window:
         v("focus", lambda a, c: self.focus(need(a, "panel")), "panel")
         v("send", self.v_send, "to, text, enter=true: typed into that terminal as it is")
         v("read", lambda a, c: self.panel(need(a, "panel"), "term").text(), "panel: what a terminal shows now")
+        v("selection", self.v_selection, "panel: the text selected in a terminal")
+        v("paste", self.v_paste, "text, panel: pasted into a terminal, as from a clipboard (send types it)")
         v("spawn", self.v_spawn, "panel, cmd=[...], cwd: a command in an empty terminal panel")
         v("open", self.v_open, "place=<path>[:line[:col]]: in the Kakoune of this window")
         v("intent", self.v_intent, "id, params, confirm: in the Emacs without a window")
@@ -580,6 +587,60 @@ class Window:
     def rect(self, ident):
         b = self.boxes[ident].compute_bounds(self.board)[1]
         return [round(n) for n in (b.get_x(), b.get_y(), b.get_width(), b.get_height())]
+
+    # -- copying: the text goes to a command and comes from one (config.json copy, paste), not kept here -------
+    def terminal(self, a):
+        """the one named, else the one here; asked from the one here itself, the one before it"""
+        ident = a.get("panel") or (self.here if self.here != a.get("from") else self.was)
+        return self.panel(ident or "", "term")
+
+    def v_selection(self, a, _c):
+        t = self.terminal(a)
+        text = t.view.get_text_selected(Vte.Format.TEXT) if t.view.get_has_selection() else ""
+        if not text:
+            raise BusError("nothing is selected in %s" % t.spec["id"])
+        return text
+
+    def v_paste(self, a, _c):
+        t = self.terminal(a)
+        if not t.pid:
+            raise BusError("nothing runs in %s" % t.spec["id"])
+        t.view.paste_text(str(need(a, "text")))
+        self.focus(t.spec["id"])
+
+    def through(self, cmd, text, then):
+        """a command of the settings, beside the window -> then(its answer)"""
+        def work():
+            try:
+                r = subprocess.run(cmd, input=text.encode(), env=child_env(), capture_output=True, timeout=10)
+                ok, out = r.returncode == 0, (r.stderr if r.returncode else r.stdout).decode("utf-8", "replace")
+            except (OSError, subprocess.SubprocessError) as e:
+                ok, out = False, str(e)
+            GLib.idle_add(lambda: (then(out) if ok else self.say(out.strip() or "%s failed" % cmd[0], True)) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def copy(self):
+        try:
+            text = self.v_selection({}, None)
+        except BusError as e:
+            return self.say(str(e), True)
+        self.win.get_clipboard().set(text)
+        self.through(self.config["copy"], text, lambda _out: self.say("copied: %d letters" % len(text)))
+
+    def paste(self):
+        def put(text):
+            try:
+                self.v_paste({"panel": at, "text": text}, None)
+            except BusError as e:
+                self.say(str(e), True)
+        at = self.here
+        self.through(self.config["paste"], "", put)
+
+    def paste_clipboard(self):
+        try:
+            self.terminal({}).view.paste_clipboard()
+        except BusError as e:
+            self.say(str(e), True)
 
     def v_send(self, a, _c):
         enter = str(a.get("enter", "true")) not in ("false", "False")
@@ -759,6 +820,7 @@ class Window:
         return False
 
 
+COPY = {"y": "copy", "p": "paste", "v": "paste_clipboard"}      # after the lead key
 NAME = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
 
 

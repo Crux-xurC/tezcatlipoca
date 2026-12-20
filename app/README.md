@@ -11,7 +11,8 @@ tzp tail citlalpol ~/.local/share/citlalpol/records     # in a terminal of the w
 
 `nix profile install .` puts `tzp` on PATH; in `nix develop`, `app/bin/tzp` runs the files here.
 
-The input line is always shown. `F12`, then `:` the line, a number or `h` `j` `k` `l` a panel, `z` zoom and back, `=` equal sizes;
+The input line is always shown. `F12`, then `:` the line, a number or `h` `j` `k` `l` a panel, `z` zoom and back, `=` equal sizes,
+`y` `p` `v` copying (below);
 in the line `Up` / `Down` its past, `Escape` back to the panel. `tzp` says the commands, `tzp verbs` what the bus takes.
 
 ## The skin
@@ -50,6 +51,32 @@ editor and its dialogue; `skin add functions` (`rows`, `classes`, `xipe`) puts o
 `Enter` opens the definition, `Ctrl+R` asks again (a table does not follow changes by itself), `Alt+?` says the keys. If a class, its
 reason or its place is no longer what the table shows, the approval is refused: ask again and read it.
 
+## Small tools, for any editor
+
+What tezcatl's `code_editor` does beyond an editor is not put into the window: it is a program of its own, which needs neither
+the window nor Nix, and how an editor calls it is yours to write.
+
+`tools/juncture` (one file, Python's standard library) keeps points of a file's whole text as a tree: `juncture point FILE [-m NOTE]`,
+`back`, `forward`, `go FILE j3`, `tree`, `cat`, `diff`, `list`, `forget`. Moving keeps the edits made since as a point first. Unlike
+tezcatl's, the points stay after a restart (`~/.local/state/juncture`), as plain text only you can read. `juncture -h` says the rest.
+
+`tools/killring` (one file too) keeps the texts you copied: `killring add [TEXT]` (or stdin), `get [N]`, `list`, `rm N`, `clear`, and
+`pick`, a list to choose from in a terminal. They are plain text only you can read (`~/.local/state/killring`), 100 at most: remove a
+password copied. The window itself keeps none, it only passes them on:
+
+| In the window | |
+|---|---|
+| `F12` `y` | the text selected in the terminal here goes to the kill ring and to the desktop's clipboard (`Shift` with the mouse selects in a program that takes the mouse) |
+| `F12` `p` / `F12` `v` | the newest of the kill ring / the desktop's clipboard, pasted here |
+| `skin add killring` | the list as a panel: `Enter` pastes into the terminal you came from, `P` also removes it, `D` removes it |
+| `tzp selection [PANEL]`, `tzp paste [PANEL]` | the same two for your own scripts: the text on stdout, from stdin |
+
+Another program in its place: `"copy"` and `"paste"` in your settings, such as `["xclip", "-sel", "c"]`. In Kakoune, `<a-|>killring add<ret>` and
+`!killring get<ret>`; in VisiData, `options.clipboard_copy_cmd = "killring add"`.
+
+For Kakoune there is also `tools/juncture.kak`, loaded by nothing: source it from your `kakrc` if you want it. `:juncture point`, `back`,
+`forward`, `go j3` then work on the unsaved text, and `u` undoes them.
+
 | Part | File |
 |---|---|
 | the bus: JSON lines on a Unix socket only you can open (`$XDG_RUNTIME_DIR/tezcatlipoca/bus.sock`) | `tzp/bus.py` |
@@ -64,7 +91,7 @@ reason or its place is no longer what the table shows, the approval is refused: 
 
 **Whoever can open the socket can type into your terminals**: it is for programs run as you, as your shell is.
 
-Not there: juncture, task_table, markdown, Xipe Totec's graph as a picture, `insert-if` in a book, intents of the kind
+Not there: task_table, markdown, Xipe Totec's graph as a picture, `insert-if` in a book, intents of the kind
 `keys`. Git asking for a password fails, since nobody sees that Emacs (use an ssh agent).
 
-Tests: `python3 test/test_core.py`; `nix run .#e2e` (a virtual display, an Emacs, a repository and, if `xipe` is on PATH, a Xipe Totec of its own; `app/test/e2e.sh` in `nix develop` for the files here).
+Tests: `python3 test/test_core.py`, `test/test_juncture.py`, `test/test_killring.py`; `nix run .#e2e` (a virtual display, an Emacs, a repository and, if `xipe` is on PATH, a Xipe Totec of its own; `app/test/e2e.sh` in `nix develop` for the files here).

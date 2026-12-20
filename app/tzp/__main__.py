@@ -21,6 +21,8 @@ tzp intent[!] ID [name=value ...]        an intent here, its answer as JSON (! :
 tzp table ID [name=value ...]            an intent's answer in VisiData, in this terminal
 tzp table xipe:functions|xipe:rows|xipe:classes|xipe:METHOD [name=value ...]   Xipe Totec's tables
 tzp xipe [LINE]                          a line to Xipe Totec as it is; none: the dialogue, in this terminal
+tzp selection [PANEL]                    the text selected in a terminal of the window, as it is
+tzp paste [PANEL]                        stdin pasted there; no panel: the terminal you are in, or came from
 tzp book ID OUT                          an intent's answer as a run book (its result.book), to look at and then run
 tzp tail NAME PATH [--key FIELD]         a JSON-lines file (or the newest of a directory) as events record:NAME/<FIELD's value>
 tzp listen TOPIC ...                     what the bus tells, a line each
@@ -138,6 +140,14 @@ def main(argv):
         said, ok = Xipe().line(rest[0] if len(rest) == 1 else shlex.join(rest))
         print(said.rstrip("\n"))
         return 0 if ok else 1
+    if cmd in ("selection", "paste"):
+        a = lines.parse(shlex.join([cmd] + rest))[1]
+        if cmd == "paste":
+            a.setdefault("text", sys.stdin.buffer.read().decode("utf-8", "replace"))
+        got = Remote().ask(cmd, **{"from": os.environ.get("TZP_PANEL")}, **a)
+        if cmd == "selection":
+            sys.stdout.write(got)
+        return
     if cmd == "tail":
         return tail(rest)
     if cmd == "listen":

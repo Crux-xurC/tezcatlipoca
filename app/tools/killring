@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""killring: the texts you copied, the newest first -- for any terminal, editor or shell.
+
+killring add [TEXT]      TEXT, or stdin as it is, to the front (one that is in already moves there)
+killring get [N]         the Nth text, 1 (the newest) if not said, as it is: nothing added at its end
+killring list            the texts, a line each
+killring rm N            one taken out
+killring clear           all of them
+killring pick [--to CMD] choose one: j k g G move, Enter or p takes it, P takes it and removes it, D removes it, q ends.
+                         It goes to stdout; with --to, to the stdin of CMD (a shell's line), and the list stays open
+
+Kept in $KILLRING_DIR, else $XDG_STATE_HOME/killring (~/.local/state/killring), as plain text only you can read: a password
+copied is there until it is removed. KILLRING_MAX (100): past it the oldest goes."""
+import contextlib
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unicodedata
+
+LIMIT = 4 * 1024 * 1024
+HINT = "Enter p: take  P: take, remove  D: remove  q: end"
+
+
+class Refused(Exception):
+    pass
+
+
+def home():
+    return os.environ.get("KILLRING_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "killring")
+
+
+def load():
+    try:
+        with open(os.path.join(home(), "ring.json"), encoding="utf-8") as h:
+            return json.load(h)["texts"]
+    except FileNotFoundError:
+        return []
+
+
+@contextlib.contextmanager
+def ring():
+    """the texts, to change: one at a time, and written whole or not at all"""
+    os.makedirs(home(), mode=0o700, exist_ok=True)
+    with open(os.path.join(home(), ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        texts = load()
+        before = list(texts)
+        yield texts
+        if texts == before:
+            return
+        fd, tmp = tempfile.mkstemp(prefix=".ring-", dir=home())
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as h:
+                json.dump({"texts": texts}, h)
+            os.replace(tmp, os.path.join(home(), "ring.json"))
+        except BaseException:
+            os.unlink(tmp)
+            raise
+
+
+def add(text):
+    if not text:
+        raise Refused("nothing to keep")
+    if len(text) > LIMIT:
+        raise Refused("too long to keep (over %d letters)" % LIMIT)
+    try:
+        most = max(1, int(os.environ.get("KILLRING_MAX", "100")))
+    except ValueError:
+        raise Refused("KILLRING_MAX is a number")
+    with ring() as texts:
+        texts[:] = ([text] + [t for t in texts if t != text])[:most]
+
+
+def remove(text):
+    """by what it is, not by its place: the ring may have changed since it was looked at"""
+    with ring() as texts:
+        texts[:] = [t for t in texts if t != text]
+
+
+def nth(word):
+    texts = load()
+    if not word.isascii() or not word.isdigit() or not 0 < int(word) <= len(texts):
+        raise Refused("no text %s (there are %d)" % (word, len(texts)))
+    return texts[int(word) - 1]
+
+
+def one_line(text, width):
+    """a text in so many columns, with nothing in it a terminal would obey"""
+    out, used = [], 0
+    for c in text[:width * 4 + 4].strip("\n").replace("\n", "⏎").replace("\t", " "):
+        if not c.isprintable() or "\ud800" <= c <= "\udfff":
+            c = "·"
+        w = 0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+        if used + w > width:
+            break
+        out.append(c)
+        used += w
+    return "".join(out)
+
+
+def out(text):
+    sys.stdout.buffer.write(text.encode("utf-8", "surrogateescape"))
+    sys.stdout.buffer.flush()
+
+
+def give(cmd, text):
+    r = subprocess.run(cmd, shell=True, input=text.encode("utf-8", "surrogateescape"), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    return "" if r.returncode == 0 else "! " + (r.stderr.decode("utf-8", "replace").strip() or "%s: %d" % (cmd, r.returncode))
+
+
+def choose(screen, to):
+    """-> the text chosen | None; with `to` each goes there and the list stays"""
+    import curses
+    with contextlib.suppress(curses.error):
+        curses.curs_set(0)
+    screen.timeout(500)                 # looked at again: another program may add one
+    at, said = 0, ""
+    while True:
+        texts = load()
+        at = max(0, min(at, len(texts) - 1))
+        high, wide = screen.getmaxyx()
+        rows = max(1, high - 1)
+        top = max(0, at - rows + 1)
+        screen.erase()
+        for y, t in enumerate(texts[top:top + rows]):
+            with contextlib.suppress(curses.error):
+                screen.addstr(y, 0, one_line("%3d  %s" % (top + y + 1, t.strip("\n")), wide - 1), curses.A_REVERSE if top + y == at else 0)
+        with contextlib.suppress(curses.error):
+            screen.addstr(high - 1, 0, one_line(said or ("%d  " % len(texts) if texts else "(empty)  ") + HINT, wide - 1), curses.A_DIM)
+        screen.refresh()
+        key = screen.getch()
+        if key == -1 or key == curses.KEY_RESIZE:
+            continue
+        said = ""
+        c = chr(key) if 0 < key < 256 else ""
+        if c in ("q", "\x1b"):
+            return None
+        if c == "j" or key == curses.KEY_DOWN:
+            at += 1
+        elif c == "k" or key == curses.KEY_UP:
+            at -= 1
+        elif c in ("g", "G"):
+            at = 0 if c == "g" else len(texts)
+        elif texts and (c == "D" or key == curses.KEY_DC):
+            remove(texts[at])
+        elif texts and (c in ("\n", "\r", "p", "P") or key == curses.KEY_ENTER):
+            if to:
+                said = give(to, texts[at])
+            if c == "P" and not said:
+                remove(texts[at])
+            if not to:
+                return texts[at]
+
+
+def pick(to):
+    """on the terminal itself, so that $(killring pick) has its answer on stdout"""
+    import curses
+    import locale
+    locale.setlocale(locale.LC_ALL, "")
+    os.environ.setdefault("ESCDELAY", "25")
+    try:
+        tty = os.open("/dev/tty", os.O_RDWR)
+    except OSError:
+        raise Refused("pick needs a terminal")
+    was = os.dup(0), os.dup(1)
+    os.dup2(tty, 0)
+    os.dup2(tty, 1)
+    try:
+        text = curses.wrapper(choose, to)
+    except KeyboardInterrupt:
+        text = None
+    finally:
+        os.dup2(was[0], 0)
+        os.dup2(was[1], 1)
+    if text is None:
+        return 0 if to else 1
+    out(text)
+    return 0
+
+
+def main(argv):
+    op, rest = (argv[0] if argv else ""), argv[1:]
+    if op in ("-h", "--help", "help"):
+        print(__doc__)
+    elif op == "add" and len(rest) < 2:
+        add(rest[0] if rest else sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
+    elif op == "get" and len(rest) < 2:
+        out(nth(rest[0] if rest else "1"))
+    elif op == "list" and not rest:
+        for n, t in enumerate(load(), 1):
+            print("%3d  %s" % (n, one_line(t, 100)))
+    elif op == "rm" and len(rest) == 1:
+        remove(nth(rest[0]))
+    elif op == "clear" and not rest:
+        with ring() as texts:
+            texts.clear()
+    elif op == "pick" and (not rest or rest[0] == "--to" and len(rest) == 2):
+        return pick(rest[1] if rest else None)
+    else:
+        raise Refused("killring add|get|list|rm|clear|pick (killring -h)")
+    return 0
+
+
+if __name__ == "__main__":
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding="utf-8", errors="backslashreplace")
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except BrokenPipeError:
+        os._exit(1)
+    except (Refused, OSError, ValueError, KeyError) as e:
+        print("killring: %s" % e, file=sys.stderr)
+        sys.exit(1)
