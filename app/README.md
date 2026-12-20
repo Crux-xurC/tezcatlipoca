@@ -42,7 +42,7 @@ order in it, from 1. What runs in a panel goes on when it moves or changes its s
 | `skin save [name]` / `skin read <name>` / `skin list` | kept in `~/.local/state/tezcatlipoca/skins/` |
 | `skin window 1400x900\|max\|full\|normal` | the window itself |
 
-Your settings (`lead`, `line`: `always` or `lead`, `font`, `splash`: the picture of the start or `""`, `splash_seconds`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.
+Your settings (`lead`, `line`: `always` or `lead`, `font`, `glow`: a colour around white letters, such as `"#22b8ff"`, also in one panel of `panels`, `splash`: the picture of the start or `""`, `splash_seconds`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.
 
 ## Xipe Totec
 

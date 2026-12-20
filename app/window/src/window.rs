@@ -18,6 +18,7 @@ use vte::prelude::*;
 
 const CSS: &str = "
 .panel { border: 1px solid #39324f; } .panel.here { border-color: #b99cff; }
+.panel.dark { background: #000; }
 .picture { background: #120a26; }
 .splash { background: radial-gradient(ellipse at center, #e6dff5 0%, #a799d0 45%, #120a26 100%); }
 .name { padding: 0 6px; font-size: 11px; color: #b3a6d9; background: #17112a; } .here > .name { color: #fff; }
@@ -195,6 +196,7 @@ impl Window {
             session: format!("tzp-{}", std::process::id()),
             socket: start.socket.clone(),
             font: word("font")?.to_string(),
+            glow: word("glow")?.to_string(),
             env: child_env(&start.app_dir),
         };
         let always = word("line")? != "lead";
@@ -567,6 +569,9 @@ impl Window {
     fn put(self: &Rc<Self>, ident: &str, p: Panel) {
         let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
         b.add_css_class("panel");
+        if matches!(p, Panel::Term(_)) {
+            b.add_css_class("dark");
+        }
         let name = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
         name.add_css_class("name");
         b.append(&name);

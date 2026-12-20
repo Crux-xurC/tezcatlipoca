@@ -17,6 +17,7 @@ check() { local n=0; until eval "$2" >/dev/null 2>&1; do n=$((n+1)); if [ $n -gt
 end() { tzp bus stop; tzp emacs stop; [ -n "$XP" ] && kill $XP 2>/dev/null; kill $W $T $X 2>/dev/null; wait; [ -n "$KEEP" ] && echo "kept: $S" || rm -rf "$S"; }
 trap end EXIT
 Xvfb -displayfd 3 -screen 0 1400x900x24 3>"$S/display" 2>/dev/null & X=$!
+mkdir "$S/cfg/tezcatlipoca"; echo '{"panels": {"lit": {"glow": "#00ff00"}, "badlit": {"glow": "no-colour"}}}' >"$S/cfg/tezcatlipoca/config.json"
 git init -q "$S/repo"; cd "$S/repo" || exit 1; git config user.name t; git config user.email t@example.invalid
 echo one >"a b.txt"; echo one >c.txt; git add .; git commit -qm first; echo two >>"a b.txt"; echo two >>c.txt; echo n >new.txt
 tzp emacs start >"$S/emacs.log" 2>&1 & E=$!
@@ -74,6 +75,11 @@ tzp skin main 1,3 >/dev/null; check "skin main" '[ $(wide edit) -lt 360 ] && [ $
 tzp focus shell; tzp skin zoom >/dev/null; check "skin zoom" '[ $(wide shell) -gt 1200 ]'
 tzp skin save mine >/dev/null; tzp skin unzoom >/dev/null; check "skin unzoom" '[ $(wide edit) -lt 360 ]'
 tzp skin axis v >/dev/null; check "skin axis v" '[ "$(rect table | cut -d" " -f2)" = "$(rect picture | cut -d" " -f2)" ]'; tzp skin axis h >/dev/null
+# light around the letters: green that no letter has, and the panel still black
+green() { tzp shot "$S/lit.png" >/dev/null && magick "$S/lit.png" -fuzz 12% -fill white -opaque '#004000' -fill black +opaque white -format '%[fx:int(mean*w*h)]' info:; }
+dark=$(green); tzp skin add 2 lit >/dev/null; tzp send lit 'echo WWWWWWWWWWWWWWWWWWWWWWWW'
+check "a colour around the letters" '[ $(green) -gt $((dark + 50)) ]'; tzp skin! del lit >/dev/null
+check "no such colour is said, nothing changes" 'tzp skin add 2 badlit 2>&1 | grep -q "no colour no-colour" && ! tzp panels | grep -q badlit'
 tzp skin add 2 shell >/dev/null; check "skin add" 'tzp read shell2 | grep -q "\$"'
 tzp skin switch hor 1 2 >/dev/null; check "what runs goes on through it all" '[ "$(pid shell)" = '"$was"' ] && tzp read shell | grep -q FAIL'
 tzp send shell2 "sleep 600"; check "a busy panel is not closed" 'tzp skin del shell2 2>&1 | grep -q "something runs"'

@@ -65,7 +65,7 @@
 
       e2e = pkgs.writeShellApplication {
         name = "tezcatlipoca-e2e";
-        runtimeInputs = [ tezcatlipoca pkgs.kakoune pkgs.xorg-server pkgs.xdotool pkgs.git pkgs.python3 pkgs.procps ];
+        runtimeInputs = [ tezcatlipoca pkgs.kakoune pkgs.xorg-server pkgs.xdotool pkgs.git pkgs.python3 pkgs.procps pkgs.imagemagick ];
         text = "TZP_BIN=${tezcatlipoca}/bin exec bash ${./app/test/e2e.sh}";
       };
     in
@@ -77,7 +77,7 @@
       devShells.${system}.default = pkgs.mkShell {
         nativeBuildInputs = [ pkgs.wrapGAppsHook4 pkgs.pkg-config ];
         buildInputs = windowLibs ++ [ python ];
-        packages = [ pkgs.cargo pkgs.rustc pkgs.clippy elixir pkgs.kakoune pkgs.visidata pkgs.xorg-server pkgs.xdotool ];
+        packages = [ pkgs.cargo pkgs.rustc pkgs.clippy elixir pkgs.kakoune pkgs.visidata pkgs.xorg-server pkgs.xdotool pkgs.imagemagick ];
         shellHook = ''
           export GTK_PATH="${inputMethod}''${GTK_PATH:+:$GTK_PATH}" TZP_EMACS_BIN="''${TZP_EMACS_BIN:-${emacs}/bin}"
         '';
