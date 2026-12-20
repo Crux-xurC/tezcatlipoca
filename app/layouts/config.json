@@ -1,0 +1,14 @@
+{ "doc": "The window's settings; your own over them, key by key, in $XDG_CONFIG_HOME/tezcatlipoca/config.json. line: always (the input line is shown all the time) or lead (only after the lead key and :). panels: what skin add can add; cmd: none is your shell, [] an empty terminal a table or a spawned command goes into; once: only one of it.",
+  "lead": "F12",
+  "line": "always",
+  "font": "monospace 11",
+  "panels": {
+    "shell": {},
+    "edit": { "editor": "kakoune", "cmd": ["kak", "-s", "{session}", "-e", "rename-client tzp"], "once": true },
+    "table": { "cmd": [], "once": true },
+    "empty": { "cmd": [] },
+    "picture": { "scene": "scenes/citlalpol/activity.json" },
+    "claude": { "cmd": ["claude"] },
+    "codex": { "cmd": ["codex"] },
+    "witness": { "cmd": ["witness", "tui"] }
+  } }

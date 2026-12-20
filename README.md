@@ -17,7 +17,7 @@ Tezcatl in Poca, without Nix: a tarball with everything to run [tezcatl](https:/
 [`bundle/README.md`](bundle/README.md) here). Before downloading (about 200 MB), note what it needs: Linux x86_64 with a glibc at
 least as new as the building machine's (each release's notes and `BUILD` say which), Emacs, and a machine only you log in to.
 
-This repository holds no code of its own beyond packaging: which commits go together (`versions.lock`), how the tarball is made
+Except for the trial in `app/`, this repository holds no code of its own beyond packaging: which commits go together (`versions.lock`), how the tarball is made
 (`build.sh`), and the `tezcatlipoca` command and README the tarball carries (`bundle/`).
 
 | Component | Repository | In the tarball |
@@ -27,6 +27,11 @@ This repository holds no code of its own beyond packaging: which commits go toge
 | Poca | [poca](https://github.com/Crux-xurC/poca) | `poca/`, built, CEF included |
 | emacs-vent | [emacs-vent](https://github.com/Crux-xurC/emacs-vent) | `emacs-vent/` |
 | embody | [embody](https://github.com/Crux-xurC/embody) | `embody/` |
+
+## A window without a browser (a trial)
+
+[`app/`](app/README.md): terminals and pictures in one GTK window, joined by a general bus; managed with Nix (`flake.nix`:
+`nix run . -- window`). It is not in the tarball, and the tarball is still built outside Nix.
 
 ## Making the tarball
 

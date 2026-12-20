@@ -1,0 +1,3 @@
+#!/bin/sh
+app=$(dirname "$(dirname "$(readlink -f "$0")")")
+PYTHONPATH="$app${PYTHONPATH:+:$PYTHONPATH}" exec "${TZP_PYTHON:-python3}" -m tzp "$@"

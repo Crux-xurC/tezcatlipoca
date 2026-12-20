@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 250">
+  <!-- tezcatl's citlalpol_image without its rings: the names stand under the pictures -->
+  <rect width="400" height="250" fill="#120a26"/>
+  <g fill="none" stroke="#d8cff0" stroke-width="1.2" stroke-dasharray="4 4" opacity=".8">
+    <path id="leg-in" d="M 62,62 C 70,105 150,95 160,128"/>
+    <path id="leg-out" d="M 186,146 C 230,140 270,110 322,106"/>
+    <path id="leg-local" d="M 142,164 C 120,180 100,190 78,196"/>
+  </g>
+  <image href="communication_satellite_small.svg" x="25" y="12" width="50" height="46"/>
+  <image href="venus_small.svg" x="136" y="128" width="50" height="50"/>
+  <image href="earth_small.svg" x="325" y="78" width="50" height="50"/>
+  <image href="zoozve.svg" x="52" y="186" width="22" height="22"/>
+  <g fill="#e9e1ff" font-family="sans-serif" font-size="10" text-anchor="middle">
+    <text x="50" y="76">tezcatlipoca</text>
+    <text x="161" y="192">Citlalpol (relay)</text>
+    <text x="350" y="142">Internet</text>
+    <text x="63" y="222">Zoozve (local servers)</text>
+  </g>
+</svg>

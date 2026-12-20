@@ -1,0 +1,6 @@
+{ "name": "default", "axis": "h", "ratio": [3, 2],
+  "columns": [
+    [ { "id": "edit", "ratio": 3, "editor": "kakoune", "cmd": ["kak", "-s", "{session}", "-e", "rename-client tzp"] },
+      { "id": "shell", "ratio": 2 } ],
+    [ { "id": "picture", "ratio": 2, "scene": "scenes/citlalpol/activity.json" },
+      { "id": "table", "ratio": 3, "cmd": [] } ] ] }
