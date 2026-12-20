@@ -85,7 +85,8 @@ fn css(look: &Look) -> String {
     put("stroke", look.stroke.clone());
     put("stroke-width", look.width.map(|w| w.to_string()));
     put("visibility", look.visibility.map(str::to_string));
-    put("filter", look.glow.as_ref().map(|c| format!("drop-shadow(0 0 4px {c})")));
+    // librsvg passes over a filter that is !important, without a word
+    out.extend(look.glow.as_ref().map(|c| format!("filter:drop-shadow(0 0 4px {c}) drop-shadow(0 0 8px {c});")));
     out
 }
 
@@ -389,5 +390,37 @@ fn fly(s: &mut Scene, text: String, way: Vec<String>, stop: bool, ms: f64) {
         s.not_drawn += 1;
     } else {
         s.flying.push(Flying { text, way, stop, since: now, ms, count: 1 });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// what librsvg draws with a look: a rule it does not take is passed over, so only the pixels tell
+    fn drawn(look: &Look) -> Vec<u8> {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60"><g id="a"><rect x="20" y="20" width="20" height="20" fill="gray" stroke="black"/></g></svg>"#;
+        let (mut handle, _) = load(Path::new("a.svg"), &Svg::new(svg.into()).unwrap()).unwrap();
+        handle.set_stylesheet(&format!("#a{{{0}}}#a rect{{{0}}}", css(look))).unwrap();
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 60, 60).unwrap();
+        let whole = cairo::Rectangle::new(0.0, 0.0, 60.0, 60.0);
+        rsvg::CairoRenderer::new(&handle).render_document(&cairo::Context::new(&surface).unwrap(), &whole).unwrap();
+        surface.data().unwrap().to_vec()
+    }
+
+    #[test]
+    fn every_look_is_drawn() {
+        let plain = drawn(&Look::default());
+        let red = || Some("#f00".to_string());
+        for (name, look) in [
+            ("fill", Look { fill: red(), ..Default::default() }),
+            ("stroke", Look { stroke: red(), ..Default::default() }),
+            ("width", Look { width: Some(6.0), ..Default::default() }),
+            ("hidden", Look { visibility: Some("hidden"), ..Default::default() }),
+            ("glow", Look { glow: red(), ..Default::default() }),
+            ("glow with fill", Look { glow: red(), fill: Some("gray".into()), ..Default::default() }),
+        ] {
+            assert!(drawn(&look) != plain, "{name} changes nothing");
+        }
     }
 }
