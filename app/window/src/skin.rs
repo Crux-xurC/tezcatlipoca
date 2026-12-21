@@ -27,7 +27,7 @@ pub const BAR_Y: i64 = 22;
 pub const COLOURS: [&str; 5] = ["frame", "bar", "text", "back", "glow"];
 pub const HELP: &str = "primary (main) 1,2 | secondary (sub) 1,2 [line] | tertiary (tert) 1,2 [line order] | axis h/v | \
 equal [-m/-s/-t] | zoom [-m/-s/-t] [n] | unzoom | add [line [order [part]]] <panel> | add line [n] | del <panel> / <place> | \
-del line [n] | switch ver a b [line] | switch hor a b | switch ter a b [line order] | focus <panel> / <place> / x / x - / y / y - | \
+del line [n] | move <panel> <place> | switch ver a b [line] | switch hor a b | switch ter a b [line order] | focus <panel> / <place> / x / x - / y / y - | \
 fold [<panel> / all] | unfold [<panel> / all] | color [<panel> / <place>] frame/bar/text/back/glow <colour>/none | name <name> | save [name] | read <name> | list | window WxH/max/full/normal  \
 (a place: line order [part], or 1,2,2; part 0: not divided)";
 
@@ -442,23 +442,24 @@ impl Skin {
                 self.ratio.remove(n - 1);
             }
             ("del", a) if (1..=3).contains(&a.len()) => {
-                let (c, o, p) = self.named(a)?;
+                let at = self.named(a)?;
                 let order = self.ids();
-                let cell = &mut self.columns[c][o];
-                let gone = cell.parts.remove(p);
-                match cell.parts.len() {
-                    0 => {
-                        self.columns[c].remove(o);
-                    }
-                    1 => set_ratio(&mut cell.parts[0], 1),
-                    _ => {}
-                }
+                let gone = self.take(at);
                 if here == Some(id(&gone)) {
                     let i = order.iter().position(|x| x == id(&gone)).unwrap();
                     return Ok(order.get(i + 1).or_else(|| order.get(i.wrapping_sub(1))).cloned());
                 }
             }
             ("del", _) => return how("del <panel> | <place> | line [n]"),
+            // taken out, then put as skin add puts one: the place is where it is afterwards; what runs in it goes on
+            ("move", [who, place @ ..]) if !place.is_empty() && !who.contains(',') && spread(place).len() <= 3 => {
+                let at = self.place(who).ok_or_else(|| format!("no panel {who} ({})", self.ids().join(", ")))?;
+                let mut moved = self.clone();
+                let spec = moved.take(at);
+                moved.put(place, spec, here_s)?;
+                *self = moved;
+            }
+            ("move", _) => return how("move <panel> <place> (line [order [part]], or 1,2,2)"),
             ("switch", ["ver", x, y, rest @ ..]) if rest.len() < 2 => {
                 let c = self.line(rest.first(), here_s)?;
                 let n = self.columns[c].len() as i64;
@@ -526,6 +527,20 @@ impl Skin {
             _ => return Err(format!("no skin {} (skin {HELP})", words.join(" "))),
         }
         Ok(None)
+    }
+
+    /// a panel out of its place: a place left empty goes, a part left alone is the place whole again
+    fn take(&mut self, (c, o, p): At) -> Spec {
+        let cell = &mut self.columns[c][o];
+        let gone = cell.parts.remove(p);
+        match cell.parts.len() {
+            0 => {
+                self.columns[c].remove(o);
+            }
+            1 => set_ratio(&mut cell.parts[0], 1),
+            _ => {}
+        }
+        gone
     }
 
     fn line_of(&self, here: &str) -> usize {
@@ -860,6 +875,25 @@ mod tests {
         let r: Vec<i64> = s.columns[1].iter().map(|c| c.ratio).collect();
         // picture grew; shell2 stays at 2 to the open ones' 5
         assert!(r[0] * 3 > r[1] * 2 && (r[2] * 5 - 2 * (r[0] + r[1])).abs() <= 5, "{r:?}");
+    }
+
+    #[test]
+    fn moved() {
+        let mut s = skin();
+        run(&mut s, "fold shell", "edit").unwrap();
+        run(&mut s, "color shell frame red", "edit").unwrap();
+        run(&mut s, "move shell 2,1", "edit").unwrap();
+        assert_eq!(s.said(), "h 3,2 | edit:3 | shell:2~ picture:2 table:3");
+        assert_eq!(s.get("shell").unwrap()["frame"], "red");
+        run(&mut s, "move shell 2 2 2", "edit").unwrap();
+        assert_eq!(s.said(), "h 3,2 | edit:3 | picture:2 [table:1 shell:1~]:3");
+        assert_eq!(s.shown(s.place("shell").unwrap()), "2,2,2");
+        run(&mut s, "move picture 1", "edit").unwrap();
+        assert_eq!(s.said(), "h 3,2 | edit:3 picture:3 | [table:1 shell:1~]:3");
+        let before = s.said();
+        assert!(run(&mut s, "move shell 9", "edit").is_err());
+        assert!(run(&mut s, "move nobody 1", "edit").is_err());
+        assert_eq!(s.said(), before);
     }
 
     #[test]

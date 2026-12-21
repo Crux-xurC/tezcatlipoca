@@ -5,6 +5,7 @@ what can be done here can also be typed: the table only spares remembering it.
 tzp:panels   Enter  go there (unfolded first; a kind not in the skin is added where you are)
              Alt+f  fold / unfold        Alt+a  add it at a place asked (1,2,2; empty: the line here)
              Alt+d  close it (after a yes)
+             e on its place  moved there (skin move; a kind not in the skin: added there)
 tzp:verbs    Enter  the verb (or the line) into the window's input line, to be finished there
 witness:WORK the steps of a witness work (tzp work WORK lays it out): Enter its target's terminal, Alt+d/x/w/o a status
 Ctrl+R asks again; Alt+? says the keys."""
@@ -25,9 +26,16 @@ def doc_of(it):
     return ""
 
 
+class Said(ItemColumn):
+    """a column whose cell, edited, is said to the window: the sheet's edited(row, column name, the new value)"""
+    def putValue(self, row, value):
+        self.sheet.edited(row, self.expr, str(value).strip())
+
+
 class TzpOwn(Sheet):
     rowtype = "rows"
     fields = []
+    said = []
     keys_said = ["Ctrl+R  ask again"]
 
     def iterload(self):
@@ -41,7 +49,7 @@ class TzpOwn(Sheet):
             r.close()
         self.columns = []
         for f in self.fields:
-            self.addColumn(ItemColumn(f, f, width=WIDTHS.get(f)))
+            self.addColumn((Said if f in self.said else ItemColumn)(f, f, width=WIDTHS.get(f)))
         return rows
 
     def again(self):
@@ -69,9 +77,21 @@ class TzpOwn(Sheet):
 
 class Panels(TzpOwn):
     fields = ["panel", "state", "place", "doc", "what"]
+    said = ["place"]
     keys_said = ["Enter  go there (unfolded first; a kind not in the skin is added where you are)", "Alt+f  fold / unfold",
                  "Alt+a  add it at a place (1,2,2: line, order, part; empty: the line here)", "Alt+d  close it (after a yes)",
+                 "e on its place  moved there, what runs in it going on (skin move); a kind not in the skin is added there",
                  "Ctrl+R  ask again"]
+
+    def edited(self, row, name, value):
+        at = value.replace(" ", ",")
+        if not at or at == row["place"]:
+            return
+        if row["in"]:
+            self.line("skin move %s %s" % (row["panel"], at))
+        else:
+            self.line("skin add %s %s" % (at, row["kind"]))
+        self.again()
 
     def fetch(self, r):
         kinds = r.ask("catalogue") or {}

@@ -15,7 +15,7 @@ tzp window --skin all              # every panel there is, folded but a few
 
 - **The skin**: the window divided in three levels (a place is line, order, part: `1,2,2`), by whole-number ratios; a panel can be
   folded to its name (a bar; a click opens it), and a folded one starts only when it is first opened. `skin ...` in the input line.
-- **Tables**: `tzp:panels` (every panel: what it is, where, folded; Enter goes) and `tzp:verbs` (what the bus takes; Enter puts it in
+- **Tables**: `tzp:panels` (every panel: what it is, where, folded; Enter goes, a place edited moves it) and `tzp:verbs` (what the bus takes; Enter puts it in
   the line), in VisiData.
 - **Keys**: `F12` then a key; the dock beside the input line is a keyboard of them. `Tab` completes in the line.
 - **Colours**: `skin color <panel> frame|bar|text|back|glow <colour>`, a kind's in the settings, the whole look in `style.css`.

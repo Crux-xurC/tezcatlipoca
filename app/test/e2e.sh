@@ -171,6 +171,10 @@ tzp skin! read all >/dev/null
 check "the skin of all: the folded ones are not started" 'tzp panels | python3 -c "import json,sys;p=json.load(sys.stdin)[\"claude\"];sys.exit(not (p[\"kind\"]==\"later\" and p[\"fold\"] and p[\"place\"]==\"1,2,2\"))"'
 check "the panels' table" 'tzp read panels | grep -q "claude.*folded"'
 tzp focus dictionary; check "a folded one goes when focused, and starts" 'tzp read dictionary | grep -q "catalogue.*the panels"'
+place() { tzp panels | python3 -c "import json,sys;print(json.load(sys.stdin)['$1']['place'])"; }
+was=$(pid shell); tzp skin move shell 2,1 >/dev/null; check "skin move: there, and what runs in it goes on" '[ "$(place shell)" = 2,1 ] && [ "$(pid shell)" = "$was" ]'
+tzp focus panels; xdotool type --delay 30 '/^citl$'; xdotool key Return; xdotool type --delay 30 'll'; xdotool key e End ctrl+u; xdotool type --delay 30 '1,1,2'; xdotool key Return
+check "a place edited in the panels' table: moved there" '[ "$(place citl)" = 1,1,2 ]'
 [ -n "$SHOT" ] && tzp shot "$SHOT-all.png" >/dev/null
 tzp skin! read mine >/dev/null
 # a witness work: a witness of this test's own (only what tzp asks of it: locate, pane, flow)

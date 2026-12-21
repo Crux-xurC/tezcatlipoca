@@ -47,12 +47,13 @@ into it.
 | `skin axis h\|v` | lines as columns or as rows |
 | `skin add [line [order [part]]] <panel>` / `skin add line [n]` | a panel of `layouts/config.json` (`shell`, `claude`, `picture` ...; `add 1,2,2 shell` divides the place 1,2) / an empty line |
 | `skin del <panel>\|<place>` / `skin del line [n]` | close it; refused while something runs in it (`skin!` closes it all the same) |
+| `skin move <panel> <place>` | moved there (`2,1`, `1,2,2`; where it is afterwards); what runs in it goes on, folded or not and its colours with it |
 | `skin switch ver a b [line]` / `skin switch hor a b` / `skin switch ter a b [line order]` | swap places / lines / parts |
 | `skin focus <panel>` / `x` / `x -` / `y` / `y -` | go there |
 | `skin save [name]` / `skin read <name>` / `skin list` | kept in `~/.local/state/tezcatlipoca/skins/` |
 | `skin color [<panel>\|<place>] frame\|bar\|text\|back\|glow <colour>\|none` | a panel's own colour (the one here without a panel): its frame, its name bar, a terminal's letters, its background, the glow around the letters; `#ff8800`, `#f80`, `orange`, `rgba(...)`; `none` takes it away. What runs in it goes on; `skin save` keeps it |
 | `skin window 1400x900\|max\|full\|normal` / `skin dock on\|off` | the window itself / the dock |
-| `table tzp:panels` (panel `panels`) | every panel there is and can be: what it is, its place, folded or not, whether it runs. `Enter` goes there (adds it if it is not there), `Alt+f` folds, `Alt+a` adds at a place, `Alt+d` closes: each a line of the bus, said in the status line |
+| `table tzp:panels` (panel `panels`) | every panel there is and can be: what it is, its place, folded or not, whether it runs. `Enter` goes there (adds it if it is not there), `Alt+f` folds, `Alt+a` adds at a place, `Alt+d` closes, a place edited (`e` on it) moves it there (`skin move`; one not there is added there): each a line of the bus, said in the status line |
 | `table tzp:verbs` (panel `dictionary`) | what the bus and the window take now, skin's words and tezcatl's intents, with what each does: `Enter` puts it into the input line |
 
 Your settings (`lead`, `line`: `always` or `lead`, `font`, `glow`: a colour around white letters, such as `"#22b8ff"`, also in one panel of `panels`, `splash`: the picture of the start or `""`, `splash_seconds`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.

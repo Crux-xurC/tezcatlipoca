@@ -137,9 +137,9 @@ pub struct Window {
 }
 
 /// the words after skin
-const SKIN_WORDS: [&str; 25] = [
+const SKIN_WORDS: [&str; 26] = [
     "primary", "secondary", "tertiary", "main", "sub", "tert", "axis", "equal", "zoom", "unzoom", "add", "del", "switch", "focus",
-    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line", "color",
+    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line", "color", "move",
 ];
 
 /// the longest beginning they all have
@@ -991,7 +991,7 @@ impl Window {
             ["skin" | "skin!"] => SKIN_WORDS.map(String::from).to_vec(),
             ["skin" | "skin!", "add", ..] => [kinds(), vec!["line".into()]].concat(),
             ["skin" | "skin!", "read"] => self.skins(),
-            ["skin" | "skin!", "focus" | "del" | "save", ..] => ids(),
+            ["skin" | "skin!", "focus" | "del" | "save" | "move"] => ids(),
             ["skin" | "skin!", "fold" | "unfold"] => [ids(), vec!["all".into()]].concat(),
             ["skin" | "skin!", "switch"] => ["ver", "hor", "ter"].map(String::from).to_vec(),
             ["skin" | "skin!", "axis"] => ["h", "v"].map(String::from).to_vec(),
