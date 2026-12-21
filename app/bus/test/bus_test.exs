@@ -109,6 +109,27 @@ defmodule BusTest do
     assert Lines.typed("echo a;;b;e") == "echo a;b\r"
   end
 
+  test "-k: paths kept behind the text copied, in the order kept", %{dir: dir} do
+    assert Lines.parse("skin save -k mine") == {"skin", %{"words" => ["save", "mine"], "force" => false, "keep" => true}}
+    assert Lines.parse("shot -k /tmp/a.png") == {"shot", %{"path" => "/tmp/a.png", "keep" => true}}
+    ring = Path.join(dir, "ring")
+    System.put_env("KILLRING_DIR", ring)
+    killring = Path.expand("../../tools/killring", __DIR__)
+    list = fn -> elem(System.cmd(killring, ["list"]), 0) |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) end
+    {_, 0} = System.cmd(killring, ["add", "copied"])
+    [a, b, c] = for n <- 1..3, do: Path.join(dir, "f#{n}") |> tap(&File.write!(&1, ""))
+    assert TzpBus.Keep.keep(a) == 2
+    assert TzpBus.Keep.keep(b) == 3
+    assert list.() == ["1  copied", "2  #{a}", "3  #{b}"]
+    {_, 0} = System.cmd(killring, ["add", "again"])
+    assert TzpBus.Keep.keep(c) == 2
+    assert hd(list.()) == "1  again" and Enum.at(list.(), 1) == "2  #{c}"
+    assert_raise Error, ~r/no file/, fn -> TzpBus.Keep.keep(Path.join(dir, "none")) end
+    assert TzpBus.Keep.path_of(%{"path" => a}) == a
+  after
+    System.delete_env("KILLRING_DIR")
+  end
+
   defp book(dir, text) do
     File.mkdir_p!(dir)
     f = Path.join(dir, "b#{System.unique_integer([:positive])}.json")

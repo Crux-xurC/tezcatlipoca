@@ -50,7 +50,7 @@ defmodule TzpBus do
   end
 
   def start do
-    Supervisor.start_link([TzpBus.Hub, {Task.Supervisor, name: TzpBus.Tasks}, {DynamicSupervisor, name: TzpBus.Clients}], strategy: :one_for_one)
+    Supervisor.start_link([TzpBus.Hub, TzpBus.Keep, {Task.Supervisor, name: TzpBus.Tasks}, {DynamicSupervisor, name: TzpBus.Clients}], strategy: :one_for_one)
   end
 
   @doc "the listening socket, its owner's only; a second bus is refused, a dead socket replaced"

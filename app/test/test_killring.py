@@ -53,6 +53,19 @@ class KillringTest(unittest.TestCase):
         self.assertEqual([os.stat(self.d + p).st_mode & 0o777 for p in ("/ring", "/ring/ring.json")], [0o700, 0o600])
         self.run_("clear"); self.assertEqual(self.run_("list"), b""); self.run_("nope", rc=1)
 
+    def test_at(self):
+        for t in ("c", "b", "a"): self.run_("add", t)
+        self.run_("add", "--at", "2", "x"); self.assertEqual(self.run_("list"), b"  1  a\n  2  x\n  3  b\n  4  c\n")
+        self.run_("add", "--at", "9", "a"); self.assertEqual([self.run_("get", n) for n in "14"], [b"x", b"a"])  # moved, past the end
+        self.run_("add", "--at", "2", text=b"from stdin"); self.assertEqual(self.run_("get", "2"), b"from stdin")
+        for bad in ("0", "x", "-1"): self.run_("add", "--at", bad, "y", rc=1)
+        self.run_("clear"); self.run_("add", "--at", "2", "alone"); self.assertEqual(self.run_("get"), b"alone")
+
+    def test_cut(self):
+        self.run_("add", "abcdefghijklmnopqrstuvwxyz")
+        self.assertEqual(self.picked(b"q", "--cut", "5"), (b"", 1)); self.assertIn("abcde…".encode(), self.seen)
+        self.assertEqual(self.picked(b"fxq"), (b"", 1)); self.assertIn(b"26 letters", self.seen)
+
     def test_added_at_once(self):
         ps = [subprocess.Popen([sys.executable, TOOL, "add", str(n)], env=self.env) for n in range(8)]
         self.assertEqual([p.wait() for p in ps], [0] * 8); self.assertEqual(self.run_("list").count(b"\n"), 8)

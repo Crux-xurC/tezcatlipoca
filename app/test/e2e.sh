@@ -153,10 +153,18 @@ killring add "$(printf 'echo two\necho lines')"; killring add 'echo pas""ted'
 xdotool key $F12 p; check "the lead key's p pastes the newest" 'tzp read shell | grep -qF "echo pas\"\"ted"'; xdotool key Return; check "and only Return runs it" 'tzp read shell | grep -qx pasted'
 xdotool key $F12 v; check "the desktop's clipboard has it too" 'last shell | grep -q "pickme$"'; xdotool key ctrl+u
 tzp skin add 1 killring >/dev/null; check "the kill ring as a panel" 'tzp read killring | grep -q "echo two⏎echo lines"'
+floats() { python3 -c "import sys;sys.path.insert(0,'$A');from tzp.bus import Remote;print(Remote().ask('float'))"; }
+tzp focus killring; xdotool key f; check "killring's f: the text whole over the window" 'floats | grep -q "killring: [0-9]* letters"'
+xdotool key q; check "and q closes it, the kill ring still there" '[ "$(floats)" = None ] && tzp read killring | grep -q "echo two"'
+printf 'one\ntwo' | tzp float said >/dev/null; check "tzp float" 'floats | grep -q "said: 7 letters"'; xdotool key Escape; check "Escape closes it" '[ "$(floats)" = None ]'
 [ -n "$SHOT" ] && tzp shot "$SHOT-killring.png" >/dev/null
 tzp focus shell; tzp focus killring; xdotool key P; check "taken from it, pasted where you came from" 'last shell | grep -qF "echo pas\"\"ted" && tzp panels | python3 -c "import json,sys;sys.exit(not json.load(sys.stdin)[\"shell\"][\"here\"])"'
 check "and removed" '! killring list | grep -q pas'; xdotool key ctrl+u; tzp skin! del killring >/dev/null
 printf given | tzp paste shell; check "tzp paste" 'last shell | grep -q given'; xdotool key ctrl+u
+killring add copied-now; tzp shot -k "$S/k.png" >/dev/null; tzp launch -k --at 2 sh -c 'exec sleep 600' >/dev/null
+check "-k: the paths kept behind the text copied, in their order" '[ "$(killring get 1)" = copied-now ] && [ "$(killring get 2)" = "$S/k.png" ] && [ "$(killring get 3)" = "$PWD" ]'
+killring add copied-again; tzp skin save -k kept >/dev/null
+check "-k after a copy: second again" '[ "$(killring get 2)" = "$S/state/tezcatlipoca/skins/kept.json" ]'; tzp skin! del sh >/dev/null
 set -- $(rect edit); xdotool mousemove $(( $1 + $3 + 2 )) 300 mousedown 1 mousemove_relative -- -200 0 mousemove_relative -- -100 0 mouseup 1
 check "a border dragged" '[ $(wide edit) -lt 450 ]'
 [ -n "$SHOT" ] && tzp shot "$SHOT-skin.png" >/dev/null

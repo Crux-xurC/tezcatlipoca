@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """killring: the texts you copied, the newest first -- for any terminal, editor or shell.
 
-killring add [TEXT]      TEXT, or stdin as it is, to the front (one that is in already moves there)
+killring add [--at N] [TEXT]
+                         TEXT, or stdin as it is, to the front, or to the Nth place (past the end: the last); one that is
+                         in already moves there
 killring get [N]         the Nth text, 1 (the newest) if not said, as it is: nothing added at its end
 killring list            the texts, a line each
 killring rm N            one taken out
 killring clear           all of them
-killring pick [--to CMD] choose one: j k g G move, Enter or p takes it, P takes it and removes it, D removes it, q ends.
-                         It goes to stdout; with --to, to the stdin of CMD (a shell's line), and the list stays open
+killring pick [--to CMD] [--cut N]
+                         choose one: j k g G move, Enter or p takes it, P takes it and removes it, D removes it, f shows it
+                         whole (in tezcatlipoca's window, over it; else here), q ends. It goes to stdout; with --to, to the
+                         stdin of CMD (a shell's line), and the list stays open. --cut N (or KILLRING_CUT): a text longer
+                         than N letters is cut there and ends with …
 
 Kept in $KILLRING_DIR, else $XDG_STATE_HOME/killring (~/.local/state/killring), as plain text only you can read: a password
 copied is there until it is removed. KILLRING_MAX (100): past it the oldest goes."""
@@ -21,7 +26,7 @@ import tempfile
 import unicodedata
 
 LIMIT = 4 * 1024 * 1024
-HINT = "Enter p: take  P: take, remove  D: remove  q: end"
+HINT = "Enter p: take  P: take, remove  D: remove  f: whole  q: end"
 
 
 class Refused(Exception):
@@ -62,7 +67,7 @@ def ring():
             raise
 
 
-def add(text):
+def add(text, at=1):
     if not text:
         raise Refused("nothing to keep")
     if len(text) > LIMIT:
@@ -72,7 +77,8 @@ def add(text):
     except ValueError:
         raise Refused("KILLRING_MAX is a number")
     with ring() as texts:
-        texts[:] = ([text] + [t for t in texts if t != text])[:most]
+        rest = [t for t in texts if t != text]
+        texts[:] = (rest[:at - 1] + [text] + rest[at - 1:])[:most]
 
 
 def remove(text):
@@ -86,6 +92,11 @@ def nth(word):
     if not word.isascii() or not word.isdigit() or not 0 < int(word) <= len(texts):
         raise Refused("no text %s (there are %d)" % (word, len(texts)))
     return texts[int(word) - 1]
+
+
+def cut(text, letters):
+    """no more than so many letters (0: all), … at the end of one cut"""
+    return text if not letters or len(text) <= letters else text[:letters] + "…"
 
 
 def one_line(text, width):
@@ -112,7 +123,36 @@ def give(cmd, text):
     return "" if r.returncode == 0 else "! " + (r.stderr.decode("utf-8", "replace").strip() or "%s: %d" % (cmd, r.returncode))
 
 
-def choose(screen, to):
+def whole(screen, text):
+    """the text whole: over tezcatlipoca's window when there is one (tzp float), else on this screen until a key"""
+    import curses
+    if os.environ.get("TZP_SOCKET"):
+        r = subprocess.run(["tzp", "float", "killring"], input=text.encode("utf-8", "surrogateescape"), capture_output=True)
+        if r.returncode == 0:
+            return ""
+    high, wide = screen.getmaxyx()
+    lines = []
+    for line in text.split("\n"):
+        while True:
+            part = one_line(line, wide - 1)
+            lines.append(part)
+            line = line[len(part):]
+            if not line:
+                break
+    screen.erase()
+    for y, line in enumerate(lines[:high - 1]):
+        with contextlib.suppress(curses.error):
+            screen.addstr(y, 0, line)
+    with contextlib.suppress(curses.error):
+        screen.addstr(high - 1, 0, one_line("%d letters%s  any key: back" % (len(text), ", more below" if len(lines) > high - 1 else ""), wide - 1), curses.A_DIM)
+    screen.refresh()
+    screen.timeout(-1)
+    screen.getch()
+    screen.timeout(500)
+    return ""
+
+
+def choose(screen, to, letters=0):
     """-> the text chosen | None; with `to` each goes there and the list stays"""
     import curses
     with contextlib.suppress(curses.error):
@@ -128,7 +168,7 @@ def choose(screen, to):
         screen.erase()
         for y, t in enumerate(texts[top:top + rows]):
             with contextlib.suppress(curses.error):
-                screen.addstr(y, 0, one_line("%3d  %s" % (top + y + 1, t.strip("\n")), wide - 1), curses.A_REVERSE if top + y == at else 0)
+                screen.addstr(y, 0, one_line("%3d  %s" % (top + y + 1, cut(t.strip("\n"), letters)), wide - 1), curses.A_REVERSE if top + y == at else 0)
         with contextlib.suppress(curses.error):
             screen.addstr(high - 1, 0, one_line(said or ("%d  " % len(texts) if texts else "(empty)  ") + HINT, wide - 1), curses.A_DIM)
         screen.refresh()
@@ -145,6 +185,8 @@ def choose(screen, to):
             at -= 1
         elif c in ("g", "G"):
             at = 0 if c == "g" else len(texts)
+        elif texts and c == "f":
+            said = whole(screen, texts[at])
         elif texts and (c == "D" or key == curses.KEY_DC):
             remove(texts[at])
         elif texts and (c in ("\n", "\r", "p", "P") or key == curses.KEY_ENTER):
@@ -156,7 +198,7 @@ def choose(screen, to):
                 return texts[at]
 
 
-def pick(to):
+def pick(to, letters=0):
     """on the terminal itself, so that $(killring pick) has its answer on stdout"""
     import curses
     import locale
@@ -170,7 +212,7 @@ def pick(to):
     os.dup2(tty, 0)
     os.dup2(tty, 1)
     try:
-        text = curses.wrapper(choose, to)
+        text = curses.wrapper(choose, to, letters)
     except KeyboardInterrupt:
         text = None
     finally:
@@ -186,6 +228,10 @@ def main(argv):
     op, rest = (argv[0] if argv else ""), argv[1:]
     if op in ("-h", "--help", "help"):
         print(__doc__)
+    elif op == "add" and rest[:1] == ["--at"] and len(rest) in (2, 3):
+        if not rest[1].isascii() or not rest[1].isdigit() or int(rest[1]) < 1:
+            raise Refused("--at N: a place, 1 or more")
+        add(rest[2] if len(rest) == 3 else sys.stdin.buffer.read().decode("utf-8", "surrogateescape"), int(rest[1]))
     elif op == "add" and len(rest) < 2:
         add(rest[0] if rest else sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     elif op == "get" and len(rest) < 2:
@@ -198,8 +244,14 @@ def main(argv):
     elif op == "clear" and not rest:
         with ring() as texts:
             texts.clear()
-    elif op == "pick" and (not rest or rest[0] == "--to" and len(rest) == 2):
-        return pick(rest[1] if rest else None)
+    elif op == "pick":
+        to, letters = None, os.environ.get("KILLRING_CUT", "0")
+        while len(rest) > 1 and rest[0] in ("--to", "--cut"):
+            to, letters = (rest[1], letters) if rest[0] == "--to" else (to, rest[1])
+            rest = rest[2:]
+        if rest or not letters.isascii() or not letters.isdigit():
+            raise Refused("killring pick [--to CMD] [--cut N] (killring -h)")
+        return pick(to, int(letters))
     else:
         raise Refused("killring add|get|list|rm|clear|pick (killring -h)")
     return 0

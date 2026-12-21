@@ -1,7 +1,7 @@
 defmodule TzpBus.Verbs do
   @moduledoc "What can be asked of the bus. A verb not here is the window's, if one is running."
   import TzpBus, only: [fail!: 1, need: 2]
-  alias TzpBus.{Book, Hub, Intents, Lines, Runner, Xipe}
+  alias TzpBus.{Book, Hub, Intents, Keep, Lines, Runner, Xipe}
 
   @own %{
     "subscribe" => "topics=[...]: hear these topics from now on",
@@ -11,7 +11,8 @@ defmodule TzpBus.Verbs do
     "verbs" => "what can be asked",
     "bus" => "the bus itself: its pid, its files, the window",
     "quit" => "the bus ends (tzp bus stop)",
-    "line" => "text, cwd: a line as it is typed",
+    "line" => "text, cwd: a line as it is typed (-k in it: the path its answer names kept in the kill ring, second)",
+    "keep" => "path: kept in the kill ring behind the text copied last (second; the next ones third, fourth ...)",
     "intents" => "tezcatl's declarations, by id",
     "intent" => "id, params, confirm: in the Emacs without a window",
     "table" => "id, params: an intent's answer, or xipe:functions, xipe:rows, xipe:classes, xipe:<method>, tzp:panels, tzp:verbs, in VisiData (the panel table)",
@@ -26,7 +27,10 @@ defmodule TzpBus.Verbs do
   def line(text, cwd, me \\ nil) do
     {verb, args} = Lines.parse(text)
     if verb in ["line", "subscribe", "provide"], do: fail!("#{verb} is not for a line")
-    call(verb, if(cwd, do: Map.put_new(args, "cwd", cwd), else: args), me)
+    {keep, args} = Map.pop(args, "keep")
+    got = call(verb, if(cwd, do: Map.put_new(args, "cwd", cwd), else: args), me)
+    if keep, do: Keep.keep(Path.expand(Keep.path_of(got), cwd || System.user_home!()))
+    got
   end
 
   def call("line", a, me), do: line(need(a, "text"), a["cwd"], me)
@@ -73,6 +77,10 @@ defmodule TzpBus.Verbs do
     "#{length(rows)} rows in #{out}"
   end
 
+  def call("keep", a, _) do
+    p = path(a, "path")
+    %{path: p, at: Keep.keep(p)}
+  end
   def call("run", a, _), do: Runner.run(path(a, "book"), cwd(a))
   def call("stop", _, _), do: Runner.stop()
 

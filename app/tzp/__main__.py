@@ -25,12 +25,15 @@ tzp xipe [LINE]                          a line to Xipe Totec as it is; none: th
 tzp selection [PANEL]                    the text selected in a terminal of the window, as it is
 tzp paste [PANEL]                        stdin pasted there; no panel: the terminal you are in, or came from
 tzp book ID OUT                          an intent's answer as a run book (its result.book), to look at and then run
-tzp work WORK [PLACE]                    a witness work in the window: its steps (witness:WORK) and its targets' terminals, on a line of their own (PLACE: a line); works side by side each have their own (flow-WORK, w-WORK-TARGET)
-tzp launch [--at PLACE] [--id ID] CMD ...  any program in a new panel of its own (PLACE: line [order [part]]; new, the default: a line of its own)
-tzp witness WORK [PLACE]                 witness tui of that work in a panel of its own (witness-WORK): one panel a work, as many as you like
+tzp work [-k] WORK [PLACE]               a witness work in the window: its steps (witness:WORK) and its targets' terminals, on a line of their own (PLACE: a line); works side by side each have their own (flow-WORK, w-WORK-TARGET)
+tzp launch [-k] [--at PLACE] [--id ID] CMD ...  any program in a new panel of its own (PLACE: line [order [part]]; new, the default: a line of its own)
+tzp witness [-k] WORK [PLACE]            witness tui of that work in a panel of its own (witness-WORK): one panel a work, as many as you like
+tzp float [TITLE] < TEXT                 the text shown whole over the window, a little larger (Esc q f closes it)
+tzp keep PATH                            PATH kept in the kill ring, second: behind the text copied last (the next ones third ...)
 tzp tail NAME PATH [--key FIELD]         a JSON-lines file (or the newest of a directory) as events record:NAME/<FIELD's value>
 tzp listen TOPIC ...                     what the bus tells, a line each
-tzp VERB ...                             any verb of the bus and the window (tzp verbs)"""
+tzp VERB ...                             any verb of the bus and the window (tzp verbs)
+-k (launch, work, witness, and any line whose answer names a path: shot, skin save): that path kept as tzp keep keeps it"""
 
 
 def show(v):
@@ -164,6 +167,14 @@ def tail(argv):
             r.ask("activity", address="record:%s/%s" % (name, row.get(key)), row={"ext": ext, **row})
 
 
+def kept(path):
+    """-k: the path kept in the kill ring, behind the text copied last (the bus counts the ones kept after it)"""
+    if not path:
+        raise BusError("-k: no path to keep (witness locate says none: a newer witness says it)")
+    got = Remote().ask("keep", path=os.path.abspath(path))
+    print("kept in the kill ring, %s: %s" % (got["at"], got["path"]), file=sys.stderr)
+
+
 def launch(argv):
     """a program in a panel made for it: its id the program's name (gophertube, gophertube2 ...), here's directory"""
     at, ident = "new", None
@@ -174,7 +185,7 @@ def launch(argv):
             ident = argv[1]
         argv = argv[2:]
     if not argv:
-        raise BusError("tzp launch [--at PLACE] [--id ID] CMD ...")
+        raise BusError("tzp launch [-k] [--at PLACE] [--id ID] CMD ...")
     r = Remote()
     try:
         if not ident:
@@ -193,6 +204,9 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         return print(HELP)
     cmd, rest = argv[0], argv[1:]
+    keep = "-k" in rest and cmd in ("launch", "work", "witness")
+    if keep:
+        rest.remove("-k")
     if cmd == "window":
         return window(option(rest, "--skin", "default"), os.path.abspath(option(rest, "--cwd", ".")))
     if cmd == "bus":
@@ -218,15 +232,28 @@ def main(argv):
     if cmd == "work":
         if len(rest) not in (1, 2):
             raise BusError("tzp work WORK [PLACE]")
-        from .tzp_sheets import lay_out
-        return show(lay_out(rest[0], rest[1] if len(rest) > 1 else "new"))
+        from .tzp_sheets import lay_out, locate
+        said = lay_out(rest[0], rest[1] if len(rest) > 1 else "new")
+        if keep:
+            kept(locate(rest[0]).get("path") or "")
+        return show(said)
+    if cmd == "float":
+        if sys.stdin.isatty() or len(rest) > 1:
+            raise BusError("tzp float [TITLE] < TEXT: the text shown whole over the window")
+        return show(Remote().ask("float", text=sys.stdin.buffer.read().decode("utf-8", "replace"), title=rest[0] if rest else ""))
     if cmd == "launch":
-        return show(launch(rest))
+        said = launch(rest)
+        if keep:
+            kept(os.getcwd())
+        return show(said)
     if cmd == "witness":
         if len(rest) not in (1, 2):
             raise BusError("tzp witness WORK [PLACE]")
-        from .tzp_sheets import witness_panel
-        return show(witness_panel(rest[0], rest[1] if len(rest) > 1 else "new"))
+        from .tzp_sheets import locate, witness_panel
+        said = witness_panel(rest[0], rest[1] if len(rest) > 1 else "new")
+        if keep:
+            kept(locate(rest[0]).get("path") or "")
+        return show(said)
     if cmd == "listen":
         r = Remote()
         r.ask("subscribe", topics=rest or ["*"])

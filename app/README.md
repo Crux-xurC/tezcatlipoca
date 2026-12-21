@@ -121,19 +121,37 @@ the window nor Nix, and how an editor calls it is yours to write.
 `back`, `forward`, `go FILE j3`, `tree`, `cat`, `diff`, `list`, `forget`. Moving keeps the edits made since as a point first. Unlike
 tezcatl's, the points stay after a restart (`~/.local/state/juncture`), as plain text only you can read. `juncture -h` says the rest.
 
-`tools/killring` (one file too) keeps the texts you copied: `killring add [TEXT]` (or stdin), `get [N]`, `list`, `rm N`, `clear`, and
-`pick`, a list to choose from in a terminal. They are plain text only you can read (`~/.local/state/killring`), 100 at most: remove a
+`tools/killring` (one file too) keeps the texts you copied: `killring add [--at N] [TEXT]` (or stdin; `--at`: the Nth place, not the
+front), `get [N]`, `list`, `rm N`, `clear`, and `pick [--cut N]`, a list to choose from in a terminal (`--cut` or `KILLRING_CUT`: a text
+cut at N letters, with `…`; `f` shows the one chosen whole). They are plain text only you can read (`~/.local/state/killring`), 100 at most: remove a
 password copied. The window itself keeps none, it only passes them on:
 
 | In the window | |
 |---|---|
 | `F12` `y` | the text selected in the terminal here goes to the kill ring and to the desktop's clipboard (`Shift` with the mouse selects in a program that takes the mouse) |
 | `F12` `p` / `F12` `v` | the newest of the kill ring / the desktop's clipboard, pasted here |
-| `skin add killring` | the list as a panel: `Enter` pastes into the terminal you came from, `P` also removes it, `D` removes it |
+| `skin add killring` | the list as a panel: `Enter` pastes into the terminal you came from, `P` also removes it, `D` removes it, `f` shows it whole over the window (`float`) |
+| `tzp float [TITLE] < TEXT` | any text whole over the window, a little larger (`.float-text` in style.css); `Esc`, `q` or `f` closes it, `j` `k` `space` `b` `g` `G` scroll |
 | `tzp selection [PANEL]`, `tzp paste [PANEL]` | the same two for your own scripts: the text on stdout, from stdin |
 
 Another program in its place: `"copy"` and `"paste"` in your settings, such as `["xclip", "-sel", "c"]`. In Kakoune, `<a-|>killring add<ret>` and
 `!killring get<ret>`; in VisiData, `options.clipboard_copy_cmd = "killring add"`.
+
+### -k: a path kept behind what you copied
+
+A command that leads somewhere takes `-k`: when it succeeds, the path it names (a file, else a directory; absolute) goes into the
+kill ring **second**, behind the text copied last, so that what you copied stays first and the path is a `get 2` away. Kept one after
+another, the paths go third, fourth ... (the bus counts them); a copy in between starts again at the second.
+
+| | the path kept |
+|---|---|
+| `tzp launch -k ...` | the directory it was launched in |
+| `tzp work -k WORK`, `tzp witness -k WORK` | the work's file |
+| `tzp shot -k PATH`, `skin save -k [NAME]` | the picture, the skin's file (any line: the path its answer names) |
+| `tzp keep PATH` | PATH itself |
+
+The rule for what is added later: a command that makes, opens or names a file or a directory takes `-k`, which nothing else may mean;
+it keeps only on success, and only in the kill ring (not the desktop's clipboard).
 
 For Kakoune there is also `tools/juncture.kak`, loaded by nothing: source it from your `kakrc` if you want it. `:juncture point`, `back`,
 `forward`, `go j3` then work on the unsaved text, and `u` undoes them.

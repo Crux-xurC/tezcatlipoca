@@ -9,7 +9,7 @@ defmodule TzpBus.Lines do
   @words %{
     "send" => ~w(to text), "open" => ~w(place), "focus" => ~w(panel), "close" => ~w(panel), "intent" => ~w(id), "table" => ~w(id),
     "read" => ~w(panel), "selection" => ~w(panel), "paste" => ~w(panel), "show" => ~w(scene), "shot" => ~w(path), "run" => ~w(book),
-    "publish" => ~w(topic data), "book" => ~w(id out), "prompt" => ~w(text), "halt" => ~w(panel)
+    "publish" => ~w(topic data), "book" => ~w(id out), "prompt" => ~w(text), "halt" => ~w(panel), "keep" => ~w(path), "float" => ~w(text title)
   }
 
   def parse(line) do
@@ -20,10 +20,17 @@ defmodule TzpBus.Lines do
     end
   end
 
-  defp words([], _), do: fail!("an empty line")
-  defp words([v | rest], _) when v in ["skin", "skin!"], do: {"skin", %{"words" => rest, "force" => v == "skin!"}}
-  defp words(["intent!" | rest], line), do: words("intent", rest, %{"confirm" => true}, line)
-  defp words([verb | rest], line), do: words(verb, rest, %{}, line)
+  # -k anywhere: the path in the answer kept in the kill ring (TzpBus.Keep)
+  defp words([v | rest], line) when v != "xipe" and rest != [] do
+    if "-k" in rest, do: with({verb, args} <- words([v | rest -- ["-k"]], line), do: {verb, Map.put(args, "keep", true)}), else: words2([v | rest], line)
+  end
+
+  defp words(w, line), do: words2(w, line)
+
+  defp words2([], _), do: fail!("an empty line")
+  defp words2([v | rest], _) when v in ["skin", "skin!"], do: {"skin", %{"words" => rest, "force" => v == "skin!"}}
+  defp words2(["intent!" | rest], line), do: words("intent", rest, %{"confirm" => true}, line)
+  defp words2([verb | rest], line), do: words(verb, rest, %{}, line)
 
   defp words(verb, rest, args, line) do
     start = if verb in ["intent", "table"], do: Map.put(args, "params", %{}), else: args

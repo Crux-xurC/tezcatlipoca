@@ -26,10 +26,13 @@ const CSS: &str = "
 .folded { background: #17112a; } .bottom { background: #17112a; }
 .folded > .name { color: #8d80b5; background: #1e1636; min-height: 20px; } .folded.here > .name { color: #fff; }
 .line { border-radius: 0; min-height: 26px; }
+.float { background: rgba(18, 10, 38, 0.97); border: 1px solid #b99cff; border-radius: 6px; padding: 8px 12px; }
+.float-title { color: #b3a6d9; font-size: 12px; padding-bottom: 6px; }
+.float-text { font-family: monospace; font-size: 15px; color: #f2ecff; }
 .said { padding: 2px 8px; font-size: 12px; color: #c9b8e8; background: #17112a; } .said.bad { color: #ff9a8a; }
 ";
 
-const VERBS: [(&str, &str); 15] = [
+const VERBS: [(&str, &str); 16] = [
     ("panel", "spec={id, ...the panel's keys}, place (line order part, 1,2,2, or new: a line of its own), fold: a panel given whole"),
     ("catalogue", "the panels skin add can add, with what each is (doc)"),
     ("prompt", "text: put into the input line, to be finished and entered by a person"),
@@ -42,6 +45,7 @@ const VERBS: [(&str, &str); 15] = [
     ("selection", "panel: the text selected in a terminal"),
     ("paste", "text, panel: pasted into a terminal, as from a clipboard (send types it)"),
     ("spawn", "panel, cmd=[...], cwd: a command in an empty terminal panel"),
+    ("float", "text, title: shown whole over the window, a little larger (Esc, q or f closes it; j k scroll); no text: what floats now"),
     ("halt", "panel: what runs in a terminal ends (SIGHUP); the panel stays, and skin del closes it then"),
     ("show", "scene=<activity.json>, panel"),
     ("shot", "path: the window as a PNG"),
@@ -118,6 +122,8 @@ pub struct Window {
     entry: gtk::Entry,
     over: gtk::Overlay,
     splash: RefCell<Option<gtk::Box>>,
+    /// a text shown whole over the window (float), and its scroller
+    floating: RefCell<Option<(gtk::Box, gtk::ScrolledWindow)>>,
     panels: RefCell<HashMap<String, Panel>>,
     boxes: RefCell<HashMap<String, (gtk::Box, gtk::Label)>>,
     here: RefCell<Option<String>>,
@@ -272,7 +278,7 @@ impl Window {
         let over = gtk::Overlay::new();
         let w = Rc::new(Window {
             app_dir: start.app_dir.clone(), place, link: RefCell::default(), waiting: RefCell::default(), asked: Cell::new(0),
-            win, board: Board::new(), said: label("said"), entry, over, splash: RefCell::default(),
+            win, board: Board::new(), said: label("said"), entry, over, splash: RefCell::default(), floating: RefCell::default(),
             panels: RefCell::default(), boxes: RefCell::default(), here: RefCell::default(), was: RefCell::default(),
             lead, leading: Cell::new(false), past: RefCell::default(), composing: Cell::new(false), config,
             dock: RefCell::default(), verbs: RefCell::default(), prefix: RefCell::default(), colours,
@@ -462,6 +468,14 @@ impl Window {
                 self.unfold(panel)?; // a table asked for is to be seen
                 self.term(panel)?.give(&self.place, &cmd, text(a, "cwd")).map(none)
             }
+            "float" => match a.get("text").and_then(Value::as_str) {
+                Some(t) => {
+                    self.float(text(a, "title").unwrap_or(""), t);
+                    Ok(Value::Null)
+                }
+                // no text: what floats now, if anything
+                None => Ok(self.floating.borrow().as_ref().map_or(Value::Null, |(b, _)| json!(b.widget_name().to_string()))),
+            },
             "halt" => {
                 let t = self.term(need(a, "panel")?)?;
                 t.running()?;
@@ -847,6 +861,27 @@ impl Window {
     fn key(self: &Rc<Self>, key: gdk::Key, state: gdk::ModifierType) -> bool {
         self.ungreet();
         let mods = state & gtk::accelerator_get_default_mod_mask();
+        let floating = self.floating.borrow().clone(); // not borrowed past here: unfloat takes it
+        if let Some((_, scroll)) = floating && mods.is_empty() {
+            let v = scroll.vadjustment();
+            let by = match key {
+                gdk::Key::Escape | gdk::Key::q | gdk::Key::f => {
+                    self.unfloat();
+                    return true;
+                }
+                gdk::Key::j | gdk::Key::Down => Some(v.step_increment().max(24.0)),
+                gdk::Key::k | gdk::Key::Up => Some(-v.step_increment().max(24.0)),
+                gdk::Key::space | gdk::Key::Page_Down => Some(v.page_increment()),
+                gdk::Key::b | gdk::Key::Page_Up => Some(-v.page_increment()),
+                gdk::Key::g => Some(-v.upper()),
+                gdk::Key::G => Some(v.upper()),
+                _ => None, // the lead key and the rest as ever
+            };
+            if let Some(by) = by {
+                v.set_value(v.value() + by);
+                return true;
+            }
+        }
         if self.leading.get() {
             if matches!(key, gdk::Key::Shift_L | gdk::Key::Shift_R) {
                 return false; // on the way to : or =
@@ -1093,6 +1128,38 @@ impl Window {
         });
     }
 
+    /// a text whole, over the window: what a panel shows only a line of (killring's f)
+    fn float(&self, title: &str, text: &str) {
+        self.unfloat();
+        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(48).margin_bottom(48).margin_start(64).margin_end(64).build();
+        b.add_css_class("float");
+        b.set_widget_name(&format!("{title}: {} letters", text.chars().count()));
+        let letters = text.chars().count();
+        let head = gtk::Label::builder().xalign(0.0).label(format!("{}{letters} letters   Esc q f: close   j k space b g G: scroll", if title.is_empty() { String::new() } else { format!("{title}   ") })).build();
+        head.add_css_class("float-title");
+        let body = gtk::Label::builder().label(text).xalign(0.0).yalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).selectable(true).build();
+        body.add_css_class("float-text");
+        let scroll = gtk::ScrolledWindow::builder().child(&body).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+        b.append(&head);
+        b.append(&scroll);
+        self.over.add_overlay(&b);
+        body.set_selectable(false); // focus on the scroller, not a selection of all the text
+        scroll.set_focusable(true);
+        scroll.grab_focus();
+        body.set_selectable(true);
+        self.floating.replace(Some((b, scroll)));
+    }
+
+    fn unfloat(&self) {
+        if let Some((b, _)) = self.floating.take() {
+            self.over.remove_overlay(&b);
+            let here = self.here.borrow().clone(); // not borrowed past here: focus marks it
+            if let Some(i) = here {
+                let _ = self.focus(&i);
+            }
+        }
+    }
+
     fn copy(&self) {
         match self.selection(&Map::new()) {
             Err(e) => self.say(&e, true),
@@ -1121,7 +1188,8 @@ impl Window {
         let node = snap.to_node().ok_or("nothing is drawn yet")?;
         let texture = self.win.renderer().ok_or("nothing is drawn yet")?.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, w as f32, h as f32)));
         texture.save_to_png(path).map_err(|e| format!("not written: {path}: {e}"))?;
-        Ok(json!([w, h]))
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        Ok(json!({"path": path, "width": w, "height": h}))
     }
 }
 
