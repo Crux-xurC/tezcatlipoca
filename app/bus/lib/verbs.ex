@@ -1,7 +1,7 @@
 defmodule TzpBus.Verbs do
   @moduledoc "What can be asked of the bus. A verb not here is the window's, if one is running."
   import TzpBus, only: [fail!: 1, need: 2]
-  alias TzpBus.{Book, Hub, Intents, Keep, Lines, Runner, Tools, Xipe}
+  alias TzpBus.{Book, Grid, Hub, Intents, Keep, Lines, Runner, Tools, Xipe}
 
   @own %{
     "subscribe" => "topics=[...]: hear these topics from now on",
@@ -13,6 +13,8 @@ defmodule TzpBus.Verbs do
     "quit" => "the bus ends (tzp bus stop)",
     "line" => "text, cwd: a line as it is typed (-k in it: the path its answer names kept in the kill ring, second)",
     "tools" => "the tools declared (their files: $XDG_CONFIG_HOME/tezcatlipoca/tools/*.json), their verbs, which run",
+    "group" => "objects, col, row, cols, rows [name, text, canvas, panel]: a rectangle of a grid's cells, an object appended to the file of objects (said on grid/objects)",
+    "ungroup" => "objects, id: the object taken out of the file of objects",
     "keep" => "path: kept in the kill ring behind the text copied last (second; the next ones third, fourth ...)",
     "intents" => "tezcatl's declarations, by id",
     "intent" => "id, params, confirm: in the Emacs without a window",
@@ -78,6 +80,9 @@ defmodule TzpBus.Verbs do
     Book.save(Book.add_answer(doc, spec, rows), out)
     "#{length(rows)} rows in #{out}"
   end
+
+  def call("group", a, _), do: Grid.group(path(a, "objects"), Map.update(a, "canvas", nil, &(&1 && Path.expand(&1, cwd(a)))))
+  def call("ungroup", a, _), do: Grid.ungroup(path(a, "objects"), need(a, "id"))
 
   def call("keep", a, _) do
     p = path(a, "path")

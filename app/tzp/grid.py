@@ -87,16 +87,68 @@ def cell_here(remote, panel):
     return got["cell"]
 
 
+def safe(name):
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
+
+def objects_of(canvas):
+    """a canvas's file of objects: beside it"""
+    return canvas + ".objects.jsonl"
+
+
+def canvas(path, remote, grid=None, at="new", editor="nvim +Grid"):
+    """a canvas: the file in an editor in a panel, a grid of that panel's own cell under its letters, and the table of its
+    objects beside it (each object a rectangle grouped in the editor: tzp group)"""
+    import shlex
+    path = os.path.abspath(os.path.expanduser(path))
+    if os.path.isdir(path):
+        raise BusError("%s is a directory: a canvas is a file" % path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    for f in (path, objects_of(path)):
+        if not os.path.exists(f):
+            open(f, "a").close()
+    name = safe(os.path.basename(path))
+    me, table = "canvas-" + name, "objects-" + name
+    r = remote()
+    try:
+        have = r.ask("panels") or {}
+        if me in have:
+            r.ask("focus", panel=me)
+            return {"canvas": path, "panel": me, "objects": objects_of(path), "said": "there already"}, path
+        got = r.ask("panel", spec={"id": me, "cmd": shlex.split(editor) + [path], "cwd": os.path.dirname(path),
+                                   "doc": "a canvas of cells: " + path, "ratio": 3}, place=at)
+        line = got["place"].split(",")[0]
+        if not grid:
+            w, h = cell_here(r, me)
+            cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+            grid = make(w, h, os.path.join(cache, "tezcatlipoca", "grids", "%sx%s.svg" % (w, h)))["path"]
+        grid = os.path.abspath(os.path.expanduser(grid))
+        r.ask("line", text="skin under %s %s" % (me, shlex.quote(grid)))
+        r.ask("panel", spec={"id": table, "cmd": ["tzp", "table", "grid:" + objects_of(path)], "doc": "the objects of " + path}, place=line)
+        r.ask("focus", panel=me)
+    finally:
+        r.close()
+    return {"canvas": path, "panel": me, "grid": grid, "objects": objects_of(path), "table": table}, path
+
+
 def main(rest, remote):
-    """tzp grid make|size|del ...: what to say, and the path to keep for -k"""
-    usage = "tzp grid make [W H] PATH [--style dots|lines|both] [--colour C] | size PATH | del PATH"
+    """tzp grid make|size|del|canvas ...: what to say, and the path to keep for -k"""
+    usage = ("tzp grid make [W H] PATH [--style dots|lines|both] [--colour C] | size PATH | del PATH | "
+             "canvas FILE [--grid G] [--at PLACE] [--editor CMD]")
     opts, words = {}, []
     it = iter(rest)
     for w in it:
-        if w in ("--style", "--colour", "--color"):
+        if w in ("--style", "--colour", "--color", "--grid", "--at", "--editor"):
             opts[w.lstrip("-").replace("color", "colour")] = next(it, None) or ""
         else:
             words.append(w)
+    sub = words[0] if words else ""
+    if sub == "canvas":
+        if len(words) != 2 or set(opts) - {"grid", "at", "editor"}:
+            raise BusError(usage)
+        return canvas(words[1], remote, **opts)
+    if set(opts) - {"style", "colour"}:
+        raise BusError(usage)
     sub, args = (words[0], words[1:]) if words else ("", [])
     if sub == "make" and len(args) == 3:
         got = make(args[0], args[1], args[2], **opts)

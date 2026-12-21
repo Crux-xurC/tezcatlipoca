@@ -103,6 +103,18 @@ echo '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width
 tzp skin under shell "$S/grid/one.svg" >/dev/null; check "a picture not a grid: once, in the corner" 'n=$(many "#00ffff"); [ $n -gt $((cyan + 500)) ] && [ $n -lt $((cyan + 2400)) ]'
 tzp skin under shell "$S/grid/g.svg" >/dev/null; tzp grid del "$S/grid/g.svg" >/dev/null
 check "tzp grid del: only a grid, and the panel as it was" 'tzp grid del "$S/grid/one.svg" 2>&1 | grep -q "not a grid" && tzp skin under shell none >/dev/null && [ $(many "#00ffff") -lt $((cyan + 50)) ] && [ ! -e "$S/grid/g.svg" ]'
+# a canvas: an editor (here cat, which shows what it is typed) over a grid of its cell, the table of its objects beside it
+tzp grid canvas "$S/canvas/c.txt" --editor "sh -c 'exec cat'" --at 2 -k >/dev/null 2>&1
+check "tzp grid canvas: the file, a grid of its cell under it, its objects beside, kept with -k" 'tzp panels | grep -q "\"canvas-c_txt\"" && tzp panels | grep -q "\"objects-c_txt\"" && ls "$S/cache/tezcatlipoca/grids/" | grep -q "x.*\.svg" && [ "$(killring get 1)" = "$S/canvas/c.txt" ] || [ "$(killring get 2)" = "$S/canvas/c.txt" ]'
+check "the grid under the canvas" 'tzp skin save canvas >/dev/null && grep -q "\"under\": \"$S/cache/tezcatlipoca/grids/" $S/state/tezcatlipoca/skins/canvas.json'
+printf 'a b\nc' | TZP_PANEL=canvas-c_txt tzp group objects="$S/canvas/c.txt.objects.jsonl" col=3 row=2 cols=4 rows=2 name=box >/dev/null
+check "tzp group: an object in the file, its table reads again by itself" 'grep -q "\"text\":\"a b\\\\nc\"" "$S/canvas/c.txt.objects.jsonl" && tzp read objects-c_txt | grep -q "box"'
+tzp focus objects-c_txt; xdotool key Return
+check "Enter on an object: the editor there, at its first cell" 'tzp read canvas-c_txt | grep -q "normal! 2G3|"'
+tzp focus objects-c_txt; xdotool key alt+d
+check "Alt+d: the object taken away" '! grep -q box "$S/canvas/c.txt.objects.jsonl" && ! tzp read objects-c_txt | grep -q box'
+[ -n "$SHOT" ] && { cat "$S/canvas/c.txt.objects.jsonl" > "$SHOT-objects.txt"; tzp read objects-c_txt > "$SHOT-objects-table.txt"; tzp read canvas-c_txt > "$SHOT-canvas.txt"; }
+tzp skin! del objects-c_txt >/dev/null; tzp skin! del canvas-c_txt >/dev/null
 tzp skin add 2 framed >/dev/null; check "a kind's frame in the settings" '[ $(many "#0000ff") -gt 1000 ]'; tzp skin! del framed >/dev/null
 tzp skin add 2 shell >/dev/null; check "skin add" 'tzp read shell2 | grep -q "\$"'
 tzp skin switch hor 1 2 >/dev/null; check "what runs goes on through it all" '[ "$(pid shell)" = '"$was"' ] && tzp read shell | grep -q FAIL'

@@ -112,7 +112,21 @@ SVG of one cell, its two numbers written in it (`data-tzp-grid="9 18"`): a tool 
 point of an SVG into a column and a row (from 1, as an editor counts). The panel's own font sets its cell: a grid made with
 `tzp grid make PATH` in it fits.
 
-<details><summary>Neovim, for the grid: a mode without wrapping, columns at the left, or a background (a reference, for your own init.lua)</summary>
+**A canvas**: `tzp grid canvas FILE [-k]` lays out FILE in an editor (`nvim +Grid`; `--editor CMD`), a grid of that panel's own
+cell under it (made once a size, in `~/.cache/tezcatlipoca/grids/`; `--grid G`: yours), and beside it the table of its objects,
+`tzp table grid:FILE.objects.jsonl`. An object is a rectangle of cells: in the editor, select it (`v`, `V`, `Ctrl-v`) and Enter
+(the Neovim below), or by hand:
+
+```sh
+printf 'a b\nc' | tzp group objects=FILE.objects.jsonl col=3 row=2 cols=4 rows=2 name=box    # {"path": ..., "id": "o1"}
+tzp ungroup FILE.objects.jsonl o1
+```
+
+The bus appends it to the file, a JSON line each (`id`, `name`, `col`, `row`, `cols`, `rows`, the letters inside as `text`, the
+`canvas` and the `panel` it was grouped in), and says it on the topic `grid/objects`; the table reads again by itself. In the
+table, Enter: the editor there, its cursor on the object's first cell; `Alt+d`: the object taken away.
+
+<details><summary>Neovim, for the grid: a mode without wrapping, columns at the left, or a background, and Enter on a selection: an object (a reference, for your own init.lua)</summary>
 
 ```lua
 -- grid mode ----------------------------------------------------------------
@@ -124,6 +138,58 @@ local grid_opts = {
   wrap = false, number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false,
   cursorline = true, cursorcolumn = true, colorcolumn = "", spell = false,
 }
+-- a rectangle of cells as an object (tezcatlipoca's tzp group, to FILE.objects.jsonl beside the file): v, V or Ctrl-v over
+-- the cells, then Enter; a name asked (empty: its id). The letters of the rectangle go with it, spaces where there are none.
+local function grid_letters(line, c1, c2)
+  local cells, col = {}, 1
+  for _, ch in ipairs(vim.fn.split(line, "\\zs")) do
+    local w = math.max(1, vim.fn.strdisplaywidth(ch, col - 1))
+    cells[col] = { ch = ch, w = w }
+    col = col + w
+  end
+  local out, c = {}, c1
+  while c <= c2 do
+    local at = cells[c]
+    if at and c + at.w - 1 <= c2 then
+      table.insert(out, at.ch)
+      c = c + at.w
+    else
+      table.insert(out, " ") -- nothing there, or half of a wide letter
+      c = c + 1
+    end
+  end
+  return (table.concat(out):gsub("%s+$", ""))
+end
+local function grid_group()
+  local file = vim.fn.expand("%:p")
+  if file == "" then return vim.notify("grid: the buffer has no file (its objects go beside it)", vim.log.levels.WARN) end
+  local mode = vim.fn.mode()
+  local a, b = vim.fn.getpos("v"), vim.fn.getpos(".")
+  local va, vb = vim.fn.virtcol({ a[2], a[3], a[4] }, 1), vim.fn.virtcol({ b[2], b[3], b[4] }, 1)
+  local r1, r2 = math.min(a[2], b[2]), math.max(a[2], b[2])
+  local c1, c2 = math.min(va[1], vb[1]), math.max(va[2], vb[2])
+  local lines = vim.api.nvim_buf_get_lines(0, r1 - 1, r2, false)
+  if mode == "V" then
+    c1, c2 = 1, 1
+    for _, l in ipairs(lines) do c2 = math.max(c2, vim.fn.strdisplaywidth(l)) end
+  end
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+  local text = {}
+  for _, l in ipairs(lines) do table.insert(text, grid_letters(l, c1, c2)) end
+  local name = vim.fn.input(("object %d,%d %dx%d, its name: "):format(c1, r1, c2 - c1 + 1, r2 - r1 + 1))
+  local cmd = { "tzp", "group", "objects=" .. file .. ".objects.jsonl", "canvas=" .. file, "col=" .. c1, "row=" .. r1,
+                "cols=" .. (c2 - c1 + 1), "rows=" .. (r2 - r1 + 1), "name=" .. name }
+  vim.system(cmd, { stdin = table.concat(text, "\n"), text = true }, function(r)
+    vim.schedule(function()
+      if r.code == 0 then
+        local ok, got = pcall(vim.json.decode, r.stdout)
+        vim.notify("grid: " .. (ok and got.id or "grouped") .. " " .. name)
+      else
+        vim.notify("grid: " .. vim.trim(r.stderr ~= "" and r.stderr or r.stdout), vim.log.levels.ERROR)
+      end
+    end)
+  end)
+end
 local function grid_on()
   if grid_saved then return end
   grid_saved = { win = {}, global = {} }
@@ -140,6 +206,9 @@ local function grid_on()
   for _, g in ipairs({ "Normal", "NormalNC", "EndOfBuffer", "SignColumn" }) do
     vim.api.nvim_set_hl(0, g, vim.tbl_extend("force", vim.api.nvim_get_hl(0, { name = g }), { bg = "NONE", ctermbg = "NONE" }))
   end
+  if vim.fn.executable("tzp") == 1 then
+    vim.keymap.set("x", "<CR>", grid_group, { desc = "grid: the rectangle as an object" })
+  end
   vim.notify("grid: on (the cursor at " .. vim.fn.col(".") .. "," .. vim.fn.line(".") .. ")")
 end
 local function grid_off()
@@ -147,6 +216,7 @@ local function grid_off()
   for k, v in pairs(grid_saved.win) do vim.wo[k] = v end
   for k, v in pairs(grid_saved.global) do vim.o[k] = v end
   vim.opt.fillchars:append({ eob = grid_saved.eob or "~" })
+  pcall(vim.keymap.del, "x", "<CR>")
   grid_saved = nil
   vim.cmd.colorscheme(vim.g.colors_name or "default") -- the backgrounds as they were
   vim.notify("grid: off")

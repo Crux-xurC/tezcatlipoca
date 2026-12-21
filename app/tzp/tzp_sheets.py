@@ -9,14 +9,18 @@ tzp:panels   Enter  go there (unfolded first; a kind not in the skin is added wh
              e on its place  moved there (skin move; a kind not in the skin: added there)
 tzp:verbs    Enter  the verb (or the line) into the window's input line, to be finished there
 witness:WORK the steps of a witness work (tzp work WORK lays it out): Enter its target's terminal, Alt+d/x/w/o a status
+grid:FILE    the objects of a grid (tzp grid canvas): Enter the editor at the object, Alt+d it taken away; read again by itself
 Ctrl+R asks again; Alt+? says the keys."""
+import os
 import shlex
+import threading
 
 from visidata import ItemColumn, Sheet, TextSheet, vd
 
 from .bus import BusError, Remote
 
-WIDTHS = {"panel": 14, "doc": 48, "place": 7, "state": 16, "what": 22, "n": 3, "mark": 4, "target": 12, "msg": 40}
+WIDTHS = {"panel": 14, "doc": 48, "place": 7, "state": 16, "what": 22, "n": 3, "mark": 4, "target": 12, "msg": 40,
+          "id": 5, "name": 16, "col": 4, "row": 4, "cols": 5, "rows": 5, "text": 40}
 
 
 def doc_of(it):
@@ -197,9 +201,9 @@ KINDS = {"tzp:panels": Panels, "tzp:verbs": Verbs}
 
 
 def sheet(ask, source):
-    cls = KINDS.get(ask["id"]) or KINDS.get(ask["id"].split(":", 1)[0] if ask["id"].startswith("witness:") else "")
+    cls = KINDS.get(ask["id"]) or KINDS.get(ask["id"].split(":", 1)[0] if ask["id"].startswith(("witness:", "grid:")) else "")
     if not cls:
-        raise BusError("no table %s (tzp:panels, tzp:verbs, witness:<work>)" % ask["id"])
+        raise BusError("no table %s (tzp:panels, tzp:verbs, witness:<work>, grid:<file>)" % ask["id"])
     s = cls(ask["id"], source=source)
     s.ask = ask
     return s
@@ -329,4 +333,73 @@ for cls, key, name, call in [
         (Flow, "Enter", "tzp-flow-go", "enter()"), (Flow, "Alt+d", "tzp-flow-done", "status('done')"),
         (Flow, "Alt+x", "tzp-flow-stopped", "status('stopped')"), (Flow, "Alt+w", "tzp-flow-doing", "status('doing')"),
         (Flow, "Alt+o", "tzp-flow-todo", "status('todo')")]:
+    cls.addCommand(key, name, "sheet." + call, name, replay=False)
+
+
+# -- the objects of a grid: rectangles of cells grouped in an editor (tzp group), a JSON line each ---------------------
+
+class Objects(TzpOwn):
+    fields = ["id", "name", "col", "row", "cols", "rows", "text"]
+    keys_said = ["Enter  the editor there, its cursor on the object's first cell", "Alt+d  the object taken away",
+                 "read again by itself when the bus says an object changed (grid/objects); Ctrl+R  ask again"]
+
+    def fetch(self, r):
+        import json
+        self.path = os.path.abspath(os.path.join(self.ask.get("cwd") or os.getcwd(), os.path.expanduser(self.ask["id"].split(":", 1)[1])))
+        if not getattr(self, "following", False):
+            self.following = True
+            threading.Thread(target=self.follow, daemon=True).start()
+        rows = []
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        o = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(o, dict):
+                        rows.append(dict(o, text=str(o.get("text") or "").replace("\n", "⏎")))
+        except FileNotFoundError:
+            pass
+        return rows
+
+    def follow(self):
+        """read again when the bus says this file changed; a bus gone: tried again a little later"""
+        import time
+        while True:
+            try:
+                r = Remote()
+                r.ask("subscribe", topics=["grid/objects"])
+                for topic, data in r.events():
+                    if isinstance(data, dict) and data.get("path") == self.path:
+                        self.again()
+                        if data.get("change") == "group":
+                            self.cursorRowIndex = max(0, len(self.rows) - 1)
+                        vd.status("%s: %s %s" % (os.path.basename(self.path), data.get("change"), data.get("id")))
+            except Exception:
+                pass
+            time.sleep(2)
+
+    def enter(self):
+        o = self.cursorRow
+        if not o.get("panel"):
+            vd.fail("%s: no panel said where it was grouped" % o.get("id"))
+        try:
+            Remote().ask("focus", panel=o["panel"])
+            Remote().ask("send", to=o["panel"], text="\x1b:normal! %dG%d|" % (o["row"], o["col"]))
+        except BusError as e:
+            vd.fail(str(e))
+
+    def ungroup(self):
+        o = self.cursorRow
+        try:
+            Remote().ask("ungroup", objects=self.path, id=o["id"])
+        except BusError as e:
+            vd.fail(str(e))
+        self.again()
+
+
+KINDS["grid"] = Objects
+
+for cls, key, name, call in [(Objects, "Enter", "tzp-objects-go", "enter()"), (Objects, "Alt+d", "tzp-objects-ungroup", "ungroup()")]:
     cls.addCommand(key, name, "sheet." + call, name, replay=False)

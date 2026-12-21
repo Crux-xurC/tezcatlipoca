@@ -20,6 +20,7 @@ tzp emacs start|stop|status              the Emacs without a window that runs th
 tzp intent[!] ID [name=value ...]        an intent here, its answer as JSON (! : one that discards)
 tzp table ID [name=value ...]            an intent's answer in VisiData, in this terminal
 tzp table xipe:functions|xipe:rows|xipe:classes|xipe:METHOD [name=value ...]   Xipe Totec's tables
+tzp table grid:FILE                      the objects of a grid (FILE: their JSON lines), read again when they change
 tzp table tzp:panels|tzp:verbs           the window's panels (what each is, where, folded; keys make the skin's lines) / the dictionary of the bus
 tzp xipe [LINE]                          a line to Xipe Totec as it is; none: the dialogue, in this terminal
 tzp selection [PANEL]                    the text selected in a terminal of the window, as it is
@@ -36,6 +37,9 @@ tzp VERB ...                             any verb of the bus and the window (tzp
 tzp grid make [W H] PATH [--style dots|lines|both] [--colour C]   a grid of cells W × H pixels to lay under a terminal
                                          (skin under); no W H: this terminal's letter's cell
 tzp grid size PATH | del PATH            a grid's two numbers / a grid gone (only a grid)
+tzp grid canvas FILE [--grid G] [--at PLACE] [--editor CMD]   FILE in an editor (nvim +Grid) over a grid of its cells,
+                                         and the table of its objects (grid:FILE.objects.jsonl) beside it
+tzp group objects=F col= row= cols= rows= [name=] < TEXT   a rectangle of cells, an object of F (the editor says it)
 tzp tools                                your tools ($XDG_CONFIG_HOME/tezcatlipoca/tools/*.json): their verbs are the bus's
 -k (launch, work, witness, grid, and any line whose answer names a path: shot, skin save): that path kept as tzp keep keeps it"""
 
@@ -121,7 +125,7 @@ def named(words):
 
 
 def table(ident, params):
-    if not ident.startswith(("xipe:", "tzp:", "witness:")):
+    if not ident.startswith(("xipe:", "tzp:", "witness:", "grid:")):
         it = intents.load().get(ident)
         if not it or not (it.get("result") or {}).get("table"):
             raise BusError("%s declares no table" % ident if it else "no intent %s" % ident)
@@ -249,6 +253,12 @@ def main(argv):
         if keep and path:
             kept(path)
         return show(said)
+    if cmd == "group":
+        # a rectangle of a grid's cells as an object: objects=FILE col= row= cols= rows= [name= canvas=], its letters on stdin
+        a = named(rest)
+        if not sys.stdin.isatty():
+            a["text"] = sys.stdin.buffer.read().decode("utf-8", "replace")
+        return show(Remote().ask("group", cwd=os.getcwd(), panel=os.environ.get("TZP_PANEL"), **a))
     if cmd == "float":
         if sys.stdin.isatty() or len(rest) > 1:
             raise BusError("tzp float [TITLE] < TEXT: the text shown whole over the window")

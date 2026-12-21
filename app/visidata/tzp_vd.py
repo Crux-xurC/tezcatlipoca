@@ -136,7 +136,7 @@ def open_tzp(vd, p):
         ask = json.load(h)
     if ask["id"].startswith("xipe:"):
         return xipe_sheets.sheet(ask, p)
-    if ask["id"].startswith(("tzp:", "witness:")):
+    if ask["id"].startswith(("tzp:", "witness:", "grid:")):
         return tzp_sheets.sheet(ask, p)
     return TzpSheet(p.base_stem, source=p)
 

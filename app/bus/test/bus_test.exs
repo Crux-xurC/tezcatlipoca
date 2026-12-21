@@ -173,6 +173,25 @@ defmodule BusTest do
     System.delete_env("TZP_TOOLS")
   end
 
+  test "group / ungroup: objects of a grid, a line each, said on grid/objects", %{path: p, dir: dir} do
+    a = Fake.connect(p)
+    Fake.ask(a, "subscribe", %{topics: ["grid/objects"]})
+    o = Path.join(dir, "canvas.txt.objects.jsonl")
+    assert %{path: ^o, id: "o1"} = TzpBus.Verbs.line("group canvas.txt.objects.jsonl col=3 row=2 cols=4 rows=2 name=box canvas=canvas.txt", dir)
+    assert %{"topic" => "grid/objects", "data" => %{"path" => ^o, "id" => "o1", "change" => "group"}} = Fake.hear(a)
+    assert %{id: "o2"} = TzpBus.Verbs.call("group", %{"objects" => o, "col" => 1, "row" => 1, "cols" => 1, "rows" => 1, "text" => "a b\nc"}, nil)
+    Fake.hear(a)
+    assert [%{"id" => "o1", "name" => "box", "col" => 3, "rows" => 2, "canvas" => c}, %{"id" => "o2", "name" => "o2", "text" => "a b\nc"}] = TzpBus.Grid.read(o)
+    assert c == Path.join(dir, "canvas.txt")
+    assert_raise Error, ~r/cols: a whole number from 1/, fn -> TzpBus.Verbs.line("group #{o} col=1 row=1 cols=0 rows=1", dir) end
+    assert_raise Error, ~r/rows is needed/, fn -> TzpBus.Verbs.line("group #{o} col=1 row=1 cols=1", dir) end
+    assert %{id: "o1"} = TzpBus.Verbs.line("ungroup #{o} o1", dir)
+    assert %{"data" => %{"id" => "o1", "change" => "ungroup"}} = Fake.hear(a)
+    assert [%{"id" => "o2"}] = TzpBus.Grid.read(o)
+    assert %{id: "o3"} = TzpBus.Verbs.line("group #{o} col=1 row=1 cols=1 rows=1", dir)      # numbers go on past one taken away
+    assert_raise Error, ~r/no object o9/, fn -> TzpBus.Verbs.line("ungroup #{o} o9", dir) end
+  end
+
   test "the WebSocket: the bus's verbs and topics, with its token only", %{dir: dir} do
     if Code.ensure_loaded?(:cowboy) and Code.ensure_loaded?(:gun) do
       token = TzpBus.Ws.token(dir)

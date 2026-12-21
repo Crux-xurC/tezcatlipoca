@@ -51,7 +51,7 @@ defmodule TzpBus do
   end
 
   def start do
-    Supervisor.start_link([TzpBus.Hub, TzpBus.Keep, {Task.Supervisor, name: TzpBus.Tasks}, {DynamicSupervisor, name: TzpBus.Clients},
+    Supervisor.start_link([TzpBus.Hub, TzpBus.Keep, TzpBus.Grid, {Task.Supervisor, name: TzpBus.Tasks}, {DynamicSupervisor, name: TzpBus.Clients},
                            {Registry, keys: :unique, name: TzpBus.ToolNames}, {DynamicSupervisor, name: TzpBus.ToolProcs}], strategy: :one_for_one)
   end
 
