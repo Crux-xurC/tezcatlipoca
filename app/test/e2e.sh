@@ -175,23 +175,36 @@ place() { tzp panels | python3 -c "import json,sys;print(json.load(sys.stdin)['$
 was=$(pid shell); tzp skin move shell 2,1 >/dev/null; check "skin move: there, and what runs in it goes on" '[ "$(place shell)" = 2,1 ] && [ "$(pid shell)" = "$was" ]'
 tzp focus panels; xdotool type --delay 30 '/^citl$'; xdotool key Return; xdotool type --delay 30 'll'; xdotool key e End ctrl+u; xdotool type --delay 30 '1,1,2'; xdotool key Return
 check "a place edited in the panels' table: moved there" '[ "$(place citl)" = 1,1,2 ]'
+hidden() { tzp panels | python3 -c "import json,sys;sys.exit(not json.load(sys.stdin)['$1']['hidden'])"; }
+kak=$(pid edit); tzp skin hide edit >/dev/null; check "skin hide: out of the window, what runs in it goes on" 'hidden edit && [ "$(pid edit)" = "$kak" ] && ! tzp skin | grep -q " edit:"'
+tzp focus edit >/dev/null; check "focused, a hidden one is shown again" '! hidden edit && tzp skin | grep -q " edit:" && [ "$(pid edit)" = "$kak" ]'
+tzp skin hide edit >/dev/null; tzp skin show edit 2,1 >/dev/null; check "skin show at a place" '[ "$(place edit)" = 2,1 ]'
+tzp skin add 2 shell >/dev/null; tzp send shell2 "sleep 600"; check "a busy one says halt" 'tzp skin del shell2 2>&1 | grep -q "halt shell2"'
+tzp halt shell2 >/dev/null; check "halt: what runs in it ends, the panel stays" '[ "$(pid shell2)" = None ] && tzp read shell2 | grep -q "(ended"'
+tzp skin del shell2 >/dev/null; check "and then skin del closes it" '! tzp panels | grep -q shell2'
 [ -n "$SHOT" ] && tzp shot "$SHOT-all.png" >/dev/null
 tzp skin! read mine >/dev/null
 # a witness work: a witness of this test's own (only what tzp asks of it: locate, pane, flow)
 cat >"$S/bin/witness" <<J
 #!/bin/sh
 case "\$1" in
-  locate) echo '{"version":1,"work":"lean","steps":[{"n":1,"target":"a","msg":"start a","status":"todo","next":{"done":2}},{"n":2,"target":"b","msg":"check b","status":"todo","next":{}}],
-          "targets":{"a":{"cmd":["witness","pane","lean","a"]},"b":{"cmd":["witness","pane","lean","b"]}}}' ;;
-  pane) echo "target-\$3"; exec sleep 600 ;;
+  locate) echo '{"version":1,"work":"'\$2'","steps":[{"n":1,"target":"a","msg":"start a","status":"todo","next":{"done":2}},{"n":2,"target":"b","msg":"check b","status":"todo","next":{}}],
+          "targets":{"a":{"cmd":["witness","pane","'\$2'","a"]},"b":{"cmd":["witness","pane","'\$2'","b"]}}}' ;;
+  pane) echo "target-\$2-\$3"; exec sleep 600 ;;
+  tui) echo "tui-\$2"; exec sleep 600 ;;
   flow) echo "\$*" >>"$S/flow.log"; echo '{"work":"lean","step":1,"status":"done","next":2,"sent":false}' ;;
 esac
 J
 chmod +x "$S/bin/witness"
 tzp work lean >/dev/null
-check "a work: its steps, its first target open, the other folded and not started" 'tzp read flow | grep -q "1.*○.*a" && tzp read w-a | grep -q target-a && tzp panels | python3 -c "import json,sys;sys.exit(json.load(sys.stdin)[\"w-b\"][\"kind\"] != \"later\")"'
-tzp send flow "$(printf '\033d')" enter=false
-check "Alt+d: witness flow, then the step it leads to, its target there" 'grep -q "flow lean 1 done" $S/flow.log && tzp read w-b | grep -q target-b && tzp skin | grep -q "w-a:[0-9]*~"'
+check "a work: its steps, its first target open, the other folded and not started" 'tzp read flow-lean | grep -q "1.*○.*a" && tzp read w-lean-a | grep -q target-lean-a && tzp panels | python3 -c "import json,sys;sys.exit(json.load(sys.stdin)[\"w-lean-b\"][\"kind\"] != \"later\")"'
+tzp send flow-lean "$(printf '\033d')" enter=false
+check "Alt+d: witness flow, then the step it leads to, its target there" 'grep -q "flow lean 1 done" $S/flow.log && tzp read w-lean-b | grep -q target-lean-b && tzp skin | grep -q "w-lean-a:[0-9]*~"'
+tzp work deep >/dev/null; check "a second work beside it, with panels of its own" 'tzp read w-deep-a | grep -q target-deep-a && tzp read flow-deep | grep -q "1.*a"'
+tzp witness lean >/dev/null; tzp witness deep 3 >/dev/null
+check "witness tui of two works, a panel each" 'tzp read witness-lean | grep -q tui-lean && tzp read witness-deep | grep -q tui-deep'
+tzp launch sh -c 'echo launched-one; exec sleep 600' >/dev/null; tzp launch --at 1 sh -c 'echo launched-two; exec sleep 600' >/dev/null
+check "tzp launch: any program in a panel of its own, named after it" 'tzp read sh | grep -q launched-one && tzp read sh2 | grep -q launched-two && tzp panels | grep -q "\"place\": \"1,"'
 [ -n "$SHOT" ] && tzp shot "$SHOT-work.png" >/dev/null
 tzp skin! read mine >/dev/null
 # the bus goes on without the window

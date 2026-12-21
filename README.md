@@ -5,7 +5,7 @@ browser. The window is a program in Rust, the bus one in Elixir, the `tzp` comma
 
 It is the window for what runs beside it: Emacs without a window (Magit and the like, as intents: `tzp intent ...`), Kakoune,
 [Xipe Totec](https://github.com/Crux-xurC/xipe_totec) (its dialogue and tables), Citlalpol (its records move a picture),
-[witness](https://github.com/Crux-xurC/witness) (a work laid out as panels: `tzp work`), Claude Code, Codex, and your shell.
+[witness](https://github.com/Crux-xurC/witness) (a work laid out as panels: `tzp work`; `tzp witness WORK`, a panel a work), Claude Code, Codex, and your shell.
 
 ```sh
 nix profile install github:Crux-xurC/tezcatlipoca     # tzp on PATH (or: nix run github:Crux-xurC/tezcatlipoca -- window)
@@ -18,6 +18,8 @@ tzp window --skin all              # every panel there is, folded but a few
 - **Tables**: `tzp:panels` (every panel: what it is, where, folded; Enter goes, a place edited moves it) and `tzp:verbs` (what the bus takes; Enter puts it in
   the line), in VisiData.
 - **Keys**: `F12` then a key; the dock beside the input line is a keyboard of them. `Tab` completes in the line.
+- **Your own programs**: `tzp launch CMD ...` puts one in a panel of its own; a kind of panel in your settings makes it one of
+  `skin add`. `skin hide` takes a panel out of the window while it runs on, `halt` ends what runs in one.
 - **Colours**: `skin color <panel> frame|bar|text|back|glow <colour>`, a kind's in the settings, the whole look in `style.css`.
 
 The window, its keys, the bus, the settings and the tests: [`app/README.md`](app/README.md).

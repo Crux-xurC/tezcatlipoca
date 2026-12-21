@@ -9,7 +9,7 @@ defmodule TzpBus.Lines do
   @words %{
     "send" => ~w(to text), "open" => ~w(place), "focus" => ~w(panel), "close" => ~w(panel), "intent" => ~w(id), "table" => ~w(id),
     "read" => ~w(panel), "selection" => ~w(panel), "paste" => ~w(panel), "show" => ~w(scene), "shot" => ~w(path), "run" => ~w(book),
-    "publish" => ~w(topic data), "book" => ~w(id out), "prompt" => ~w(text)
+    "publish" => ~w(topic data), "book" => ~w(id out), "prompt" => ~w(text), "halt" => ~w(panel)
   }
 
   def parse(line) do

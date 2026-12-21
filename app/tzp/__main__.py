@@ -25,7 +25,9 @@ tzp xipe [LINE]                          a line to Xipe Totec as it is; none: th
 tzp selection [PANEL]                    the text selected in a terminal of the window, as it is
 tzp paste [PANEL]                        stdin pasted there; no panel: the terminal you are in, or came from
 tzp book ID OUT                          an intent's answer as a run book (its result.book), to look at and then run
-tzp work WORK [PLACE]                    a witness work in the window: its steps (witness:WORK) and its targets' terminals, on a line of their own (PLACE: a line)
+tzp work WORK [PLACE]                    a witness work in the window: its steps (witness:WORK) and its targets' terminals, on a line of their own (PLACE: a line); works side by side each have their own (flow-WORK, w-WORK-TARGET)
+tzp launch [--at PLACE] [--id ID] CMD ...  any program in a new panel of its own (PLACE: line [order [part]]; new, the default: a line of its own)
+tzp witness WORK [PLACE]                 witness tui of that work in a panel of its own (witness-WORK): one panel a work, as many as you like
 tzp tail NAME PATH [--key FIELD]         a JSON-lines file (or the newest of a directory) as events record:NAME/<FIELD's value>
 tzp listen TOPIC ...                     what the bus tells, a line each
 tzp VERB ...                             any verb of the bus and the window (tzp verbs)"""
@@ -162,6 +164,31 @@ def tail(argv):
             r.ask("activity", address="record:%s/%s" % (name, row.get(key)), row={"ext": ext, **row})
 
 
+def launch(argv):
+    """a program in a panel made for it: its id the program's name (gophertube, gophertube2 ...), here's directory"""
+    at, ident = "new", None
+    while len(argv) > 1 and argv[0] in ("--at", "--id"):
+        if argv[0] == "--at":
+            at = argv[1]
+        else:
+            ident = argv[1]
+        argv = argv[2:]
+    if not argv:
+        raise BusError("tzp launch [--at PLACE] [--id ID] CMD ...")
+    r = Remote()
+    try:
+        if not ident:
+            have = r.ask("panels") or {}
+            base = re.sub(r"[^A-Za-z0-9_-]", "_", os.path.basename(argv[0])) or "program"
+            base = base if base[0].isalpha() else "p" + base
+            ident = next(i for i in [base] + ["%s%d" % (base, n) for n in range(2, 1000)] if i not in have)
+        got = r.ask("panel", spec={"id": ident, "cmd": argv, "cwd": os.getcwd(), "doc": shlex.join(argv)}, place=at)
+        r.ask("focus", panel=got["id"])
+    finally:
+        r.close()
+    return "%s at %s: %s" % (got["id"], got["place"], shlex.join(argv))
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         return print(HELP)
@@ -193,6 +220,13 @@ def main(argv):
             raise BusError("tzp work WORK [PLACE]")
         from .tzp_sheets import lay_out
         return show(lay_out(rest[0], rest[1] if len(rest) > 1 else "new"))
+    if cmd == "launch":
+        return show(launch(rest))
+    if cmd == "witness":
+        if len(rest) not in (1, 2):
+            raise BusError("tzp witness WORK [PLACE]")
+        from .tzp_sheets import witness_panel
+        return show(witness_panel(rest[0], rest[1] if len(rest) > 1 else "new"))
     if cmd == "listen":
         r = Remote()
         r.ask("subscribe", topics=rest or ["*"])

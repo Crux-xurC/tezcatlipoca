@@ -27,7 +27,7 @@ pub const BAR_Y: i64 = 22;
 pub const COLOURS: [&str; 5] = ["frame", "bar", "text", "back", "glow"];
 pub const HELP: &str = "primary (main) 1,2 | secondary (sub) 1,2 [line] | tertiary (tert) 1,2 [line order] | axis h/v | \
 equal [-m/-s/-t] | zoom [-m/-s/-t] [n] | unzoom | add [line [order [part]]] <panel> | add line [n] | del <panel> / <place> | \
-del line [n] | move <panel> <place> | switch ver a b [line] | switch hor a b | switch ter a b [line order] | focus <panel> / <place> / x / x - / y / y - | \
+del line [n] | move <panel> <place> | hide [<panel> / <place>] | show <panel> [<place>] | switch ver a b [line] | switch hor a b | switch ter a b [line order] | focus <panel> / <place> / x / x - / y / y - | \
 fold [<panel> / all] | unfold [<panel> / all] | color [<panel> / <place>] frame/bar/text/back/glow <colour>/none | name <name> | save [name] | read <name> | list | window WxH/max/full/normal  \
 (a place: line order [part], or 1,2,2; part 0: not divided)";
 
@@ -59,6 +59,8 @@ pub struct Skin {
     pub columns: Vec<Vec<Cell>>,
     /// the sizes before a zoom: the lines', and each panel's (its place's, its own as a part)
     pub before: Option<(Vec<i64>, HashMap<String, (i64, i64)>)>,
+    /// panels out of the window, what runs in them going on (skin hide; skin show puts one back)
+    pub hidden: Vec<Spec>,
 }
 
 /// where a panel is: its line, its place in the line, its part there (0-based; 0 in a place not divided)
@@ -83,6 +85,10 @@ pub fn folded(p: &Spec) -> bool {
 /// a colour as GTK's CSS and VTE take it: #rgb, #rrggbb (with alpha), a name, rgb(...) / rgba(...)
 pub fn colour(word: &str) -> bool {
     Regex::new(r"^(#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|[a-zA-Z]+|rgba?\([0-9., %]+\))$").unwrap().is_match(word)
+}
+
+fn join(n: &[i64]) -> String {
+    n.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }
 
 fn ratio(p: &Spec) -> i64 {
@@ -157,7 +163,7 @@ fn even(values: &[i64]) -> i64 {
 
 impl Skin {
     pub fn empty() -> Skin {
-        Skin { name: String::new(), axis: 'h', ratio: vec![1], columns: vec![vec![]], before: None }
+        Skin { name: String::new(), axis: 'h', ratio: vec![1], columns: vec![vec![]], before: None, hidden: vec![] }
     }
 
     pub fn new(doc: &Value) -> Res<Skin> {
@@ -217,8 +223,10 @@ impl Skin {
         if given.len() != columns.len() {
             return Err(format!("ratio has {} numbers for {} columns", given.len(), columns.len()));
         }
+        let hidden = doc.get("hidden").and_then(Value::as_array).map_or(&[][..], |a| a.as_slice());
+        let hidden = hidden.iter().map(&mut panel).collect::<Res<Vec<_>>>()?;
         let name = doc.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-        Ok(Skin { name, axis, ratio: given, columns, before: None })
+        Ok(Skin { name, axis, ratio: given, columns, before: None, hidden })
     }
 
     pub fn doc(&self) -> Value {
@@ -231,7 +239,16 @@ impl Skin {
             true => json!({"ratio": c.ratio, "parts": c.parts}),
         };
         let cols: Vec<Vec<Value>> = self.columns.iter().map(|col| col.iter().map(cell).collect()).collect();
-        json!({"name": self.name, "axis": self.axis.to_string(), "ratio": self.ratio, "columns": cols})
+        let mut out = json!({"name": self.name, "axis": self.axis.to_string(), "ratio": self.ratio, "columns": cols});
+        if !self.hidden.is_empty() {
+            out["hidden"] = json!(self.hidden);
+        }
+        out
+    }
+
+    /// the panels in the window and the hidden ones
+    pub fn all(&self) -> impl Iterator<Item = &Spec> {
+        self.panels().chain(self.hidden.iter())
     }
 
     pub fn panels(&self) -> impl Iterator<Item = &Spec> {
@@ -356,11 +373,12 @@ impl Skin {
         let here_s = here.unwrap_or("");
         let how = |s: &str| Err(format!("skin {s}"));
         match (*verb, a) {
-            ("main" | "primary", [word]) => self.ratio = ratios(word, self.columns.len(), "the skin's lines")?,
+            ("main" | "primary", [word]) => self.ratio = ratios(word, self.columns.len(), &format!("the skin's lines (now {})", join(&self.ratio)))?,
             ("main" | "primary", _) => return how("primary 1,2"),
             ("sub" | "secondary", [word, rest @ ..]) if rest.len() < 2 => {
                 let c = self.line(rest.first(), here_s)?;
-                let r = ratios(word, self.columns[c].len(), &format!("the line {}", c + 1))?;
+                let now: Vec<i64> = self.columns[c].iter().map(|cell| cell.ratio).collect();
+                let r = ratios(word, self.columns[c].len(), &format!("the line {} (now {})", c + 1, join(&now)))?;
                 self.columns[c].iter_mut().zip(r).for_each(|(cell, r)| cell.ratio = r);
             }
             ("sub" | "secondary", _) => return how("secondary 1,2 [line]"),
@@ -459,6 +477,34 @@ impl Skin {
                 moved.put(place, spec, here_s)?;
                 *self = moved;
             }
+            ("hide", a) if a.len() <= 3 => {
+                let target = match a {
+                    [] => here_s.to_string(),
+                    _ => {
+                        let (c, o, p) = self.named(a)?;
+                        id(&self.columns[c][o].parts[p]).to_string()
+                    }
+                };
+                let at = self.place(&target).ok_or("no panel here")?;
+                let order = self.ids();
+                let next = order.iter().position(|x| *x == target).and_then(|i| order.get(i + 1).or_else(|| order.get(i.wrapping_sub(1)))).cloned();
+                let spec = self.take(at);
+                self.hidden.push(spec);
+                if target == here_s {
+                    return Ok(next.filter(|n| !self.get(n).is_some_and(folded)).or_else(|| self.ids().into_iter().find(|i| !self.get(i).is_some_and(folded))));
+                }
+            }
+            ("hide", _) => return how("hide [<panel> | <place>]"),
+            ("show", [who, place @ ..]) if spread(place).len() <= 3 => {
+                let n = self.hidden.iter().position(|p| id(p) == *who);
+                let n = n.ok_or_else(|| format!("{who} is not hidden ({})", self.hidden.iter().map(|p| id(p).to_string()).collect::<Vec<_>>().join(", ")))?;
+                let mut shown = self.clone();
+                let spec = shown.hidden.remove(n);
+                shown.put(place, spec, here_s)?;
+                *self = shown;
+                return Ok(Some(who.to_string()));
+            }
+            ("show", _) => return how("show <panel> [<place>] (a hidden one; no place: the line here)"),
             ("move", _) => return how("move <panel> <place> (line [order [part]], or 1,2,2)"),
             ("switch", ["ver", x, y, rest @ ..]) if rest.len() < 2 => {
                 let c = self.line(rest.first(), here_s)?;
@@ -583,7 +629,7 @@ impl Skin {
             all.sort();
             return Err(format!("no panel {kind} ({})", all.join(", ")));
         };
-        let (mut spec, ids) = (spec.clone(), self.ids());
+        let (mut spec, ids) = (spec.clone(), self.all().map(|p| id(p).to_string()).collect::<Vec<_>>());
         spec.shift_remove("doc");
         if spec.shift_remove("once") == Some(Value::Bool(true)) && ids.iter().any(|i| i == kind) {
             return Err(format!("{kind} is there, and there is only one"));
@@ -599,8 +645,8 @@ impl Skin {
         if !Regex::new("^[A-Za-z][A-Za-z0-9_-]*$").unwrap().is_match(&ident) {
             return Err(format!("a panel has an id (letters, digits, _ -): {ident:?}"));
         }
-        if self.get(&ident).is_some() {
-            return Err(format!("the panel {ident} is there already"));
+        if self.all().any(|p| id(p) == ident) {
+            return Err(format!("the panel {ident} is there already{}", if self.hidden.iter().any(|p| id(p) == ident) { " (hidden: skin show)" } else { "" }));
         }
         if spec.get("fold").is_some_and(|f| !f.is_boolean()) {
             return Err("fold is true or false".into());
@@ -894,6 +940,22 @@ mod tests {
         assert!(run(&mut s, "move shell 9", "edit").is_err());
         assert!(run(&mut s, "move nobody 1", "edit").is_err());
         assert_eq!(s.said(), before);
+    }
+
+    #[test]
+    fn hidden() {
+        let mut s = skin();
+        assert_eq!(run(&mut s, "hide", "shell"), Ok(Some("picture".into())));
+        assert_eq!(s.said(), "h 3,2 | edit:3 | picture:2 table:3");
+        assert!(s.get("shell").is_none() && s.all().any(|p| id(p) == "shell"));
+        let again = Skin::new(&s.doc()).unwrap();
+        assert_eq!(again.hidden.len(), 1);
+        assert!(run(&mut s, "add 1 shell", "edit").unwrap() == Some("shell2".into()));
+        assert!(run(&mut s, "show nobody", "edit").is_err());
+        assert_eq!(run(&mut s, "show shell 2,1", "edit"), Ok(Some("shell".into())));
+        assert_eq!(s.said(), "h 3,2 | edit:3 shell2:3 | shell:2 picture:2 table:3");
+        assert!(s.hidden.is_empty());
+        assert!(run(&mut s, "main 1,2,3", "edit").unwrap_err().contains("now 3,2"));
     }
 
     #[test]

@@ -29,7 +29,7 @@ const CSS: &str = "
 .said { padding: 2px 8px; font-size: 12px; color: #c9b8e8; background: #17112a; } .said.bad { color: #ff9a8a; }
 ";
 
-const VERBS: [(&str, &str); 14] = [
+const VERBS: [(&str, &str); 15] = [
     ("panel", "spec={id, ...the panel's keys}, place (line order part, 1,2,2, or new: a line of its own), fold: a panel given whole"),
     ("catalogue", "the panels skin add can add, with what each is (doc)"),
     ("prompt", "text: put into the input line, to be finished and entered by a person"),
@@ -42,6 +42,7 @@ const VERBS: [(&str, &str); 14] = [
     ("selection", "panel: the text selected in a terminal"),
     ("paste", "text, panel: pasted into a terminal, as from a clipboard (send types it)"),
     ("spawn", "panel, cmd=[...], cwd: a command in an empty terminal panel"),
+    ("halt", "panel: what runs in a terminal ends (SIGHUP); the panel stays, and skin del closes it then"),
     ("show", "scene=<activity.json>, panel"),
     ("shot", "path: the window as a PNG"),
 ];
@@ -137,9 +138,9 @@ pub struct Window {
 }
 
 /// the words after skin
-const SKIN_WORDS: [&str; 26] = [
+const SKIN_WORDS: [&str; 28] = [
     "primary", "secondary", "tertiary", "main", "sub", "tert", "axis", "equal", "zoom", "unzoom", "add", "del", "switch", "focus",
-    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line", "color", "move",
+    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line", "color", "move", "hide", "show",
 ];
 
 /// the longest beginning they all have
@@ -461,6 +462,12 @@ impl Window {
                 self.unfold(panel)?; // a table asked for is to be seen
                 self.term(panel)?.give(&self.place, &cmd, text(a, "cwd")).map(none)
             }
+            "halt" => {
+                let t = self.term(need(a, "panel")?)?;
+                t.running()?;
+                t.end();
+                Ok(Value::Null)
+            }
             "show" => {
                 let path = self.find(need(a, "scene")?)?;
                 let ids = text(a, "panel").map_or_else(|| self.board.with(|s| s.ids()), |p| vec![p.to_string()]);
@@ -499,11 +506,12 @@ impl Window {
             let at = self.boxes.borrow().get(&i).and_then(|(b, _)| b.compute_bounds(&self.board)).unwrap_or(graphene::Rect::zero());
             let rect = [at.x(), at.y(), at.width(), at.height()].map(|n| n.round() as i64);
             let (at, fold) = self.board.with(|s| s.place(&i).map(|p| (s.shown(p), s.get(&i).is_some_and(folded)))).unwrap_or_default();
-            let mut out = json!({"kind": kind, "here": here.as_deref() == Some(&i), "rect": rect, "place": at, "fold": fold});
+            let hidden = self.board.with(|s| s.hidden.iter().any(|p| id(p) == i));
+            let mut out = json!({"kind": kind, "here": here.as_deref() == Some(&i), "rect": rect, "place": at, "fold": fold, "hidden": hidden});
             out.as_object_mut()?.extend(info.as_object()?.clone());
             Some((i, out))
         };
-        Value::Object(self.board.with(|s| s.ids()).into_iter().filter_map(one).collect())
+        Value::Object(self.board.with(|s| s.all().map(|p| id(p).to_string()).collect::<Vec<_>>()).into_iter().filter_map(one).collect())
     }
 
     // -- the skin -------------------------------------------------------------------------
@@ -528,7 +536,7 @@ impl Window {
     fn current(&self) -> Skin {
         let mut skin = self.board.with(|s| s.clone());
         let panels = self.panels.borrow();
-        for p in skin.panels_mut() {
+        for p in skin.columns.iter_mut().flatten().flat_map(|c| c.parts.iter_mut()).chain(skin.hidden.iter_mut()) {
             if let Some(now) = panels.get(id(p)) {
                 let fold = p.get("fold").cloned();
                 p.extend(now.spec());
@@ -619,20 +627,21 @@ impl Window {
     fn change(self: &Rc<Self>, skin: Skin, force: bool) -> Res<()> {
         let looks = self.looks(&skin)?;
         let had: Vec<(String, Panel)> = self.panels.borrow().iter().map(|(i, p)| (i.clone(), p.clone())).collect();
-        let stays = |i: &str, p: &Panel| skin.panels().any(|s| id(s) == i && bare(s) == bare(&p.spec()) && (folded(s) || !matches!(p, Panel::Later(..))));
+        let hidden = |i: &str| skin.hidden.iter().any(|p| id(p) == i);
+        let stays = |i: &str, p: &Panel| skin.all().any(|s| id(s) == i && bare(s) == bare(&p.spec()) && (folded(s) || hidden(i) || !matches!(p, Panel::Later(..))));
         let gone: Vec<&(String, Panel)> = had.iter().filter(|(i, p)| !stays(i, p)).collect();
         for (i, p) in &gone {
             if let (Panel::Term(t), false) = (p, force) && let Some(why) = t.busy() {
-                return Err(format!("{i}: {why} (skin! closes it all the same)"));
+                return Err(format!("{i}: {why} (halt {i} ends it first; skin! closes it all the same)"));
             }
         }
         let mut new: Vec<(String, Panel)> = vec![];
-        for spec in skin.panels() {
+        for spec in skin.all() {
             let i = id(spec);
             if had.iter().any(|(h, _)| h == i) && !gone.iter().any(|(g, _)| g == i) {
                 continue;
             }
-            let made = if folded(spec) { Ok(Panel::Later(bare(spec), gtk::Box::new(gtk::Orientation::Vertical, 0))) } else { self.make(bare(spec)) };
+            let made = if folded(spec) || hidden(i) { Ok(Panel::Later(bare(spec), gtk::Box::new(gtk::Orientation::Vertical, 0))) } else { self.make(bare(spec)) };
             match made {
                 Ok(p) => new.push((i.to_string(), p)),
                 Err(e) => {
@@ -666,6 +675,9 @@ impl Window {
                 view.set_visible(!fold);
             }
             if *fold { b.add_css_class("folded") } else { b.remove_css_class("folded") }
+        }
+        for (i, (b, _)) in self.boxes.borrow().iter() {
+            b.set_visible(!hidden(i));
         }
         self.paint(&looks);
         if let Some(d) = self.dock.borrow().as_ref() {
@@ -801,6 +813,11 @@ impl Window {
 
     /// there, opened first if it is folded
     fn go_to(self: &Rc<Self>, ident: &str) -> Res<()> {
+        if self.board.with(|s| s.hidden.iter().any(|p| id(p) == ident)) {
+            let mut new = self.current();
+            new.command(&["show", ident], self.here.borrow().as_deref(), self.config["panels"].as_object().unwrap())?;
+            self.change(new, false)?;
+        }
         self.unfold(ident)?;
         self.focus(ident)
     }
@@ -991,7 +1008,8 @@ impl Window {
             ["skin" | "skin!"] => SKIN_WORDS.map(String::from).to_vec(),
             ["skin" | "skin!", "add", ..] => [kinds(), vec!["line".into()]].concat(),
             ["skin" | "skin!", "read"] => self.skins(),
-            ["skin" | "skin!", "focus" | "del" | "save" | "move"] => ids(),
+            ["skin" | "skin!", "focus" | "del" | "save" | "move" | "hide"] => ids(),
+            ["skin" | "skin!", "show"] => self.board.with(|s| s.hidden.iter().map(|p| id(p).to_string()).collect()),
             ["skin" | "skin!", "fold" | "unfold"] => [ids(), vec!["all".into()]].concat(),
             ["skin" | "skin!", "switch"] => ["ver", "hor", "ter"].map(String::from).to_vec(),
             ["skin" | "skin!", "axis"] => ["h", "v"].map(String::from).to_vec(),
@@ -999,7 +1017,7 @@ impl Window {
             ["skin" | "skin!", "dock"] => ["on", "off"].map(String::from).to_vec(),
             ["skin" | "skin!", "color" | "colour"] => [COLOURS.map(String::from).to_vec(), ids()].concat(),
             ["skin" | "skin!", "color" | "colour", w] if !COLOURS.contains(w) => COLOURS.map(String::from).to_vec(),
-            ["focus" | "send" | "read" | "selection" | "paste" | "spawn" | "row" | "close"] => ids(),
+            ["focus" | "send" | "read" | "selection" | "paste" | "spawn" | "row" | "close" | "halt"] => ids(),
             ["table"] => ["tzp:panels", "tzp:verbs", "xipe:functions", "xipe:rows", "xipe:classes"].map(String::from).to_vec(),
             _ => vec![],
         };

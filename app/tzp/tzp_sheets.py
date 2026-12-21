@@ -4,7 +4,8 @@ what can be done here can also be typed: the table only spares remembering it.
 
 tzp:panels   Enter  go there (unfolded first; a kind not in the skin is added where you are)
              Alt+f  fold / unfold        Alt+a  add it at a place asked (1,2,2; empty: the line here)
-             Alt+d  close it (after a yes)
+             Alt+d  close it (after a yes)         Alt+h  hide / show (out of the window, what runs goes on)
+             Alt+s  stop what runs in it: halt (after a yes; Alt+d closes it then)
              e on its place  moved there (skin move; a kind not in the skin: added there)
 tzp:verbs    Enter  the verb (or the line) into the window's input line, to be finished there
 witness:WORK the steps of a witness work (tzp work WORK lays it out): Enter its target's terminal, Alt+d/x/w/o a status
@@ -80,6 +81,7 @@ class Panels(TzpOwn):
     said = ["place"]
     keys_said = ["Enter  go there (unfolded first; a kind not in the skin is added where you are)", "Alt+f  fold / unfold",
                  "Alt+a  add it at a place (1,2,2: line, order, part; empty: the line here)", "Alt+d  close it (after a yes)",
+                 "Alt+h  hide it / show it again (out of the window; what runs in it goes on)", "Alt+s  stop what runs in it (after a yes)",
                  "e on its place  moved there, what runs in it going on (skin move); a kind not in the skin is added there",
                  "Ctrl+R  ask again"]
 
@@ -87,7 +89,9 @@ class Panels(TzpOwn):
         at = value.replace(" ", ",")
         if not at or at == row["place"]:
             return
-        if row["in"]:
+        if row["in"] and row["state"].startswith("hidden"):
+            self.line("skin show %s %s" % (row["panel"], at))
+        elif row["in"]:
             self.line("skin move %s %s" % (row["panel"], at))
         else:
             self.line("skin add %s %s" % (at, row["kind"]))
@@ -100,7 +104,7 @@ class Panels(TzpOwn):
         for i, p in have.items():
             k = i if i in kinds else i.rstrip("0123456789")
             spec = kinds.get(k) or {}
-            state = "folded" if p.get("fold") else "open"
+            state = "hidden" if p.get("hidden") else "folded" if p.get("fold") else "open"
             if p.get("kind") == "term":
                 state += ", runs" if p.get("pid") else ", ended"
             elif p.get("kind") == "later":
@@ -136,6 +140,21 @@ class Panels(TzpOwn):
         row = self.cursorRow
         at = vd.input("%s at (line order part, e.g. 1,2,2; empty: the line here): " % row["kind"]).strip()
         self.line("skin add %s%s" % (at.replace(" ", ",") + " " if at else "", row["kind"]))
+        self.again()
+
+    def hide(self):
+        row = self.cursorRow
+        if not row["in"]:
+            vd.fail("%s is not in the skin (Enter or Alt+a adds it)" % row["panel"])
+        self.line("skin %s %s" % ("show" if row["state"].startswith("hidden") else "hide", row["panel"]))
+        self.again()
+
+    def stop(self):
+        row = self.cursorRow
+        if not row["in"] or "runs" not in row["state"]:
+            vd.fail("nothing runs in %s" % row["panel"])
+        vd.confirm("stop what runs in %s (%s)? " % (row["panel"], row["what"]))
+        self.line("halt %s" % row["panel"])
         self.again()
 
     def close(self):
@@ -190,6 +209,7 @@ for cls, key, name, call in [
         (TzpOwn, "Ctrl+R", "tzp-own-again", "again()"), (TzpOwn, "Alt+?", "tzp-own-keys", "keys()"),
         (Panels, "Enter", "tzp-panels-go", "enter()"), (Panels, "Alt+f", "tzp-panels-fold", "fold()"),
         (Panels, "Alt+a", "tzp-panels-add", "add()"), (Panels, "Alt+d", "tzp-panels-close", "close()"),
+        (Panels, "Alt+h", "tzp-panels-hide", "hide()"), (Panels, "Alt+s", "tzp-panels-stop", "stop()"),
         (Verbs, "Enter", "tzp-verbs-prompt", "enter()")]:
     cls.addCommand(key, name, "sheet." + call, name, replay=False)
 
@@ -212,8 +232,28 @@ def locate(work):
     return json.loads(r.stdout)
 
 
-def panel_of(target):
-    return "w-" + target
+def safe(name):
+    """a name as a panel's id may have it: letters, digits, _ -"""
+    import re
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
+
+def panel_of(work, target):
+    """a target's panel, of its work: works side by side have panels of their own"""
+    return "w-%s-%s" % (safe(work), safe(target))
+
+
+def flow_of(work):
+    return "flow-" + safe(work)
+
+
+def witness_panel(work, place="new"):
+    """witness tui of one work in a panel of its own (witness-WORK): as many works, as many panels"""
+    name = locate(work)["work"]
+    got = Remote().ask("panel", spec={"id": "witness-" + safe(name), "cmd": ["witness", "tui", work],
+                                      "doc": "witness: the flow window of " + name}, place=place)
+    Remote().ask("focus", panel=got["id"])
+    return "%s: witness tui at %s" % (name, got["place"])
 
 
 def lay_out(work, place="new"):
@@ -225,14 +265,15 @@ def lay_out(work, place="new"):
     now = next((s for s in steps if s.get("status") != "done"), steps[0])
     r = Remote()
     try:
-        got = r.ask("panel", spec={"id": "flow", "cmd": ["tzp", "table", "witness:" + work], "doc": "witness: the steps of " + loc["work"],
+        name = loc["work"]
+        got = r.ask("panel", spec={"id": flow_of(name), "cmd": ["tzp", "table", "witness:" + work], "doc": "witness: the steps of " + loc["work"],
                                    "ratio": 2}, place=place)
         line = got["place"].split(",")[0]
         names = {s["target"]: s["msg"] for s in reversed(steps)}
         for t, it in sorted(loc["targets"].items()):
-            r.ask("panel", spec={"id": panel_of(t), "cmd": it["cmd"], "doc": "%s: %s" % (t, names.get(t, "")), "ratio": 3,
+            r.ask("panel", spec={"id": panel_of(name, t), "cmd": it["cmd"], "doc": "%s: %s" % (t, names.get(t, "")), "ratio": 3,
                                  **({} if t == now["target"] else {"fold": True})}, place=line)
-        r.ask("focus", panel="flow")
+        r.ask("focus", panel=flow_of(name))
     finally:
         r.close()
     return "%s: the flow and %d targets on line %s (step %s, %s)" % (loc["work"], len(loc["targets"]), line, now["n"], now["target"])
@@ -246,6 +287,7 @@ class Flow(TzpOwn):
     def fetch(self, r):
         self.work = self.ask["id"].split(":", 1)[1]
         loc = locate(self.work)
+        self.name = loc["work"]
         self.targets = sorted(loc["targets"])
         return [{"n": s["n"], "mark": MARKS.get(s.get("status"), "?"), "target": s["target"], "msg": s["msg"],
                  "next": " ".join("%s→%s" % kv for kv in sorted((s.get("next") or {}).items())), "status": s.get("status")} for s in loc["steps"]]
@@ -255,10 +297,10 @@ class Flow(TzpOwn):
         for t in self.targets:
             if t != target:
                 try:
-                    Remote().ask("line", text="skin fold %s" % panel_of(t))
+                    Remote().ask("line", text="skin fold %s" % panel_of(self.name, t))
                 except BusError:
                     pass        # closed by the person: nothing to fold
-        self.line("focus %s" % panel_of(target), quiet=True)
+        self.line("focus %s" % panel_of(self.name, target), quiet=True)
 
     def enter(self):
         self.show(self.cursorRow["target"])

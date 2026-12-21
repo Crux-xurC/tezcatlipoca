@@ -46,14 +46,16 @@ into it.
 | `skin fold [<panel>\|all]` / `skin unfold [<panel>\|all]` | folded to its name / opened (`all`: every one but the one here) |
 | `skin axis h\|v` | lines as columns or as rows |
 | `skin add [line [order [part]]] <panel>` / `skin add line [n]` | a panel of `layouts/config.json` (`shell`, `claude`, `picture` ...; `add 1,2,2 shell` divides the place 1,2) / an empty line |
-| `skin del <panel>\|<place>` / `skin del line [n]` | close it; refused while something runs in it (`skin!` closes it all the same) |
+| `skin del <panel>\|<place>` / `skin del line [n]` | close it; refused while something runs in it (`halt <panel>` first, or `skin!` closes it all the same) |
+| `halt <panel>` | what runs in a terminal ends (SIGHUP), the panel stays (`(ended)`); `skin del` closes it then |
+| `skin hide [<panel>\|<place>]` / `skin show <panel> [<place>]` | out of the window, no bar left, what runs in it going on / back (no place: at the end of the line here; `focus` shows it too). Kept by `skin save` (`"hidden"`) |
 | `skin move <panel> <place>` | moved there (`2,1`, `1,2,2`; where it is afterwards); what runs in it goes on, folded or not and its colours with it |
 | `skin switch ver a b [line]` / `skin switch hor a b` / `skin switch ter a b [line order]` | swap places / lines / parts |
 | `skin focus <panel>` / `x` / `x -` / `y` / `y -` | go there |
 | `skin save [name]` / `skin read <name>` / `skin list` | kept in `~/.local/state/tezcatlipoca/skins/` |
 | `skin color [<panel>\|<place>] frame\|bar\|text\|back\|glow <colour>\|none` | a panel's own colour (the one here without a panel): its frame, its name bar, a terminal's letters, its background, the glow around the letters; `#ff8800`, `#f80`, `orange`, `rgba(...)`; `none` takes it away. What runs in it goes on; `skin save` keeps it |
 | `skin window 1400x900\|max\|full\|normal` / `skin dock on\|off` | the window itself / the dock |
-| `table tzp:panels` (panel `panels`) | every panel there is and can be: what it is, its place, folded or not, whether it runs. `Enter` goes there (adds it if it is not there), `Alt+f` folds, `Alt+a` adds at a place, `Alt+d` closes, a place edited (`e` on it) moves it there (`skin move`; one not there is added there): each a line of the bus, said in the status line |
+| `table tzp:panels` (panel `panels`) | every panel there is and can be: what it is, its place, folded or not, whether it runs. `Enter` goes there (adds it if it is not there), `Alt+f` folds, `Alt+h` hides and shows, `Alt+s` halts what runs (after a yes), `Alt+a` adds at a place, `Alt+d` closes, a place edited (`e` on it) moves it there (`skin move`; one not there is added there): each a line of the bus, said in the status line |
 | `table tzp:verbs` (panel `dictionary`) | what the bus and the window take now, skin's words and tezcatl's intents, with what each does: `Enter` puts it into the input line |
 
 Your settings (`lead`, `line`: `always` or `lead`, `font`, `glow`: a colour around white letters, such as `"#22b8ff"`, also in one panel of `panels`, `splash`: the picture of the start or `""`, `splash_seconds`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.
@@ -62,11 +64,36 @@ Colours, from the narrowest: a panel's own in the skin (`skin color`), then its 
 
 ## A witness work
 
-`tzp work WORK [PLACE]` puts a witness work (witness's `docs/work.md`) into the window, on a line of its own: `flow`, its steps
-(`table witness:WORK`), and a panel `w-<target>` a target, showing its terminal (`witness pane`), folded but the one of the first step
+`tzp work WORK [PLACE]` puts a witness work (witness's `docs/work.md`) into the window, on a line of its own: `flow-<work>`, its steps
+(`table witness:WORK`), and a panel `w-<work>-<target>` a target (so works lie side by side), showing its terminal (`witness pane`), folded but the one of the first step
 not done. In `flow`, `Enter` opens the row's target and folds the work's others; `Alt+d` done, `Alt+x` stopped, `Alt+w` doing, `Alt+o` todo
 are written by `witness flow` (the file, the event), and the row moves to the step it leads to, its target opened. A work is shown so or by
 `witness tui`, not both (witness refuses the other).
+
+`tzp witness WORK [PLACE]` puts `witness tui WORK` into a panel of its own, `witness-<work>`: one panel a work, as many works as you
+like (the `witness` panel of `skin add` is `witness tui` without a work, witness's one session of all works).
+
+## Your own programs
+
+Any program that runs in a terminal can be a panel.
+
+- **Once**: `tzp launch [--at PLACE] [--id ID] CMD ...` in a shell (in the window or not) runs it in a new panel, named after it
+  (`gophertube`, `gophertube2` ...), in that shell's directory; `--at`: a place (`2`, `1,2,2`), else a line of its own. When it
+  ends the panel says `(ended)`: `skin del` closes it.
+- **For good**: a kind of panel in `~/.config/tezcatlipoca/config.json`'s `panels`, over the ones shipped, key by key:
+
+  ```json
+  { "panels": {
+      "youtube": { "doc": "GopherTube: search and watch", "cmd": ["gophertube"] },
+      "notes":   { "doc": "my notes", "cmd": ["sh", "-c", "cd ~/notes && exec $EDITOR ."], "once": true, "frame": "#ff8800" } } }
+  ```
+
+  `cmd`: the program and its words (none: your shell; `[]`: an empty terminal for `spawn`); `cwd`; `doc`: said on its name when
+  folded and in `tzp:panels`; `once`: only one of it; `fold`; the colours (`frame`, `bar`, `text`, `back`, `glow`). Then (after the
+  window is opened again) `skin add youtube`, or `Enter` on its row in `tzp:panels`, or `skin read all` with it in your skin.
+  `skin save` keeps where it is.
+- A program the window gives a panel gets the window's environment (your shell's, with `TZP_SOCKET` and `TZP_PANEL`), so it can
+  use `tzp` itself: `tzp send`, `tzp table`, `tzp launch` ...
 
 ## Xipe Totec
 
