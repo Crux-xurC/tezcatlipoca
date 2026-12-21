@@ -1,7 +1,7 @@
 {
   description = "tezcatlipoca: terminals (VTE) and pictures (SVG) in one window, joined by a general bus (app/)";
 
-  # The same nixpkgs as tezcatl's. The tarball (build.sh) does not use this flake: it is built outside Nix.
+  # The same nixpkgs as tezcatl's
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/6201e203d09599479a3b3450ed24fa81537ebc4e";
 
   outputs = { self, nixpkgs }:

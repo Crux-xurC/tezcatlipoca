@@ -1,7 +1,6 @@
-# The window without a browser (a trial)
+# The window
 
-Terminals (VTE) and pictures (SVG, librsvg) in one GTK 4 window, joined by one general bus. The window is a program in Rust, the bus one in Elixir. Nothing here is in the tarball
-yet, and tezcatl in Poca is not changed by it.
+Terminals (VTE) and pictures (SVG, librsvg) in one GTK 4 window, joined by one general bus. The window is a program in Rust, the bus one in Elixir.
 
 ```sh
 nix run . -- emacs start                # an Emacs without a window, of its own (server name: tezcatlipoca)
