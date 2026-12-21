@@ -31,7 +31,10 @@ Except for the trial in `app/`, this repository holds no code of its own beyond 
 ## A window without a browser (a trial)
 
 [`app/`](app/README.md): terminals and pictures in one GTK window, joined by a general bus; managed with Nix (`flake.nix`:
-`nix run . -- window`). It is not in the tarball, and the tarball is still built outside Nix.
+`nix run . -- window`). Its skin divides the window in three levels (`1,2,2`) and folds panels to their names until they are opened;
+`skin read all` holds every panel there is, folded but a few, with a table of them (`tzp:panels`) and a dictionary of what the bus takes
+(`tzp:verbs`); a keyboard beside the input line shows what follows the lead key; `tzp work` lays a witness work out as panels. It is not
+in the tarball, and the tarball is still built outside Nix.
 
 ## Making the tarball
 

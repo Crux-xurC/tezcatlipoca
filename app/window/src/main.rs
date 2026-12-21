@@ -2,6 +2,7 @@
 //! tzp-window --skin NAME|FILE --cwd DIR   (TZP_APP: where layouts/ and scenes/ are; TZP_SOCKET: the bus)
 mod activity;
 mod board;
+mod dock;
 mod link;
 mod picture;
 mod skin;

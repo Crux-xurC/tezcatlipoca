@@ -20,10 +20,12 @@ tzp emacs start|stop|status              the Emacs without a window that runs th
 tzp intent[!] ID [name=value ...]        an intent here, its answer as JSON (! : one that discards)
 tzp table ID [name=value ...]            an intent's answer in VisiData, in this terminal
 tzp table xipe:functions|xipe:rows|xipe:classes|xipe:METHOD [name=value ...]   Xipe Totec's tables
+tzp table tzp:panels|tzp:verbs           the window's panels (what each is, where, folded; keys make the skin's lines) / the dictionary of the bus
 tzp xipe [LINE]                          a line to Xipe Totec as it is; none: the dialogue, in this terminal
 tzp selection [PANEL]                    the text selected in a terminal of the window, as it is
 tzp paste [PANEL]                        stdin pasted there; no panel: the terminal you are in, or came from
 tzp book ID OUT                          an intent's answer as a run book (its result.book), to look at and then run
+tzp work WORK [PLACE]                    a witness work in the window: its steps (witness:WORK) and its targets' terminals, on a line of their own (PLACE: a line)
 tzp tail NAME PATH [--key FIELD]         a JSON-lines file (or the newest of a directory) as events record:NAME/<FIELD's value>
 tzp listen TOPIC ...                     what the bus tells, a line each
 tzp VERB ...                             any verb of the bus and the window (tzp verbs)"""
@@ -108,7 +110,7 @@ def named(words):
 
 
 def table(ident, params):
-    if not ident.startswith("xipe:"):
+    if not ident.startswith(("xipe:", "tzp:", "witness:")):
         it = intents.load().get(ident)
         if not it or not (it.get("result") or {}).get("table"):
             raise BusError("%s declares no table" % ident if it else "no intent %s" % ident)
@@ -186,6 +188,11 @@ def main(argv):
         return
     if cmd == "tail":
         return tail(rest)
+    if cmd == "work":
+        if len(rest) not in (1, 2):
+            raise BusError("tzp work WORK [PLACE]")
+        from .tzp_sheets import lay_out
+        return show(lay_out(rest[0], rest[1] if len(rest) > 1 else "new"))
     if cmd == "listen":
         r = Remote()
         r.ask("subscribe", topics=rest or ["*"])

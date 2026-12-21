@@ -7,7 +7,7 @@ import subprocess
 
 from visidata import Column, ItemColumn, Sheet, TextSheet, VisiData, vd
 
-from tzp import intents, xipe_sheets
+from tzp import intents, tzp_sheets, xipe_sheets
 from tzp.bus import BusError, Remote
 
 
@@ -136,6 +136,8 @@ def open_tzp(vd, p):
         ask = json.load(h)
     if ask["id"].startswith("xipe:"):
         return xipe_sheets.sheet(ask, p)
+    if ask["id"].startswith(("tzp:", "witness:")):
+        return tzp_sheets.sheet(ask, p)
     return TzpSheet(p.base_stem, source=p)
 
 

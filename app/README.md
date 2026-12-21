@@ -13,8 +13,12 @@ tzp tail citlalpol ~/.local/share/citlalpol/records     # in a terminal of the w
 (the window first: `cargo build --release` in `app/window`).
 
 The input line is always shown. `F12`, then `:` the line, a number or `h` `j` `k` `l` a panel, `z` zoom and back, `=` equal sizes,
-`y` `p` `v` copying (below);
-in the line `Up` / `Down` its past, `Escape` back to the panel. `tzp` says the commands, `tzp verbs` what the bus takes.
+`f` fold the panel here, `y` `p` `v` copying (below), `?` these keys, `0` the dock shown or hidden. The dock beside the line is a keyboard of
+them: after `F12` the keys that do something light up, the numbers say their panels, and a key clicked is the same as typed after `F12`.
+In the line `Tab` completes (the verbs, skin's words, the panels, the kinds of panels, the skins), `Up` / `Down` its past (only the
+lines that begin as the line typed so far), `Escape` back to the panel; while an input method composes (a conversion's candidates),
+`Up`, `Down` and `Escape` are its own. `tzp` says the commands, `tzp verbs` what the bus takes, `skin read all` puts every panel in the
+window, folded but a few.
 
 ## The bus
 
@@ -27,22 +31,39 @@ The window is one of its clients, which takes on the verbs only a window can do 
 
 ## The skin
 
-Written as in tezcatl's frame, in the line, in a shell after `tzp`, or as a run book's row. A place is the line (column), then the
-order in it, from 1. What runs in a panel goes on when it moves or changes its size; a border can be dragged.
+Written as in tezcatl's frame, in the line, in a shell after `tzp`, or as a run book's row. Three levels: the lines along the main axis
+(primary), the places in a line (secondary), and the parts of a place, along the main axis again (tertiary). A place is the line, the
+order in it and the part, from 1, as words or as `1,2,2` (with `h`: the first column, its second row, that row's second column); part
+`0` or none is a place not divided. What runs in a panel goes on when it moves, changes its size or is folded; a border can be dragged.
+
+A folded panel is only its name, with what it is (its `doc`), in a bar; the others share the rest. A panel folded before it was
+ever opened runs nothing until it is opened: by its number after `F12`, a click on its bar, `focus`, `skin unfold`, or a table spawned
+into it.
 
 | Line | |
 |---|---|
-| `skin main 1,2` / `skin sub 1,2 [line]` | the ratios of the lines / of the panels in one |
-| `skin zoom [-m\|-s] [n]` / `skin unzoom` / `skin equal [-m\|-s]` | the panel here n times (10) the others / back / even |
+| `skin primary 1,2` / `skin secondary 1,2 [line]` / `skin tertiary 1,2 [line order]` | the ratios of the lines / of the places in one / of the parts of one (`main`, `sub`, `tert` too) |
+| `skin zoom [-m\|-s\|-t] [n]` / `skin unzoom` / `skin equal [-m\|-s\|-t]` | the panel here n times (10) the others / back / even |
+| `skin fold [<panel>\|all]` / `skin unfold [<panel>\|all]` | folded to its name / opened (`all`: every one but the one here) |
 | `skin axis h\|v` | lines as columns or as rows |
-| `skin add [line [order]] <panel>` / `skin add line [n]` | a panel of `layouts/config.json` (`shell`, `claude`, `picture` ...) / an empty line |
-| `skin del <panel>` / `skin del line [n]` | close it; refused while something runs in it (`skin!` closes it all the same) |
-| `skin switch ver a b [line]` / `skin switch hor a b` | swap |
+| `skin add [line [order [part]]] <panel>` / `skin add line [n]` | a panel of `layouts/config.json` (`shell`, `claude`, `picture` ...; `add 1,2,2 shell` divides the place 1,2) / an empty line |
+| `skin del <panel>\|<place>` / `skin del line [n]` | close it; refused while something runs in it (`skin!` closes it all the same) |
+| `skin switch ver a b [line]` / `skin switch hor a b` / `skin switch ter a b [line order]` | swap places / lines / parts |
 | `skin focus <panel>` / `x` / `x -` / `y` / `y -` | go there |
 | `skin save [name]` / `skin read <name>` / `skin list` | kept in `~/.local/state/tezcatlipoca/skins/` |
-| `skin window 1400x900\|max\|full\|normal` | the window itself |
+| `skin window 1400x900\|max\|full\|normal` / `skin dock on\|off` | the window itself / the dock |
+| `table tzp:panels` (panel `panels`) | every panel there is and can be: what it is, its place, folded or not, whether it runs. `Enter` goes there (adds it if it is not there), `Alt+f` folds, `Alt+a` adds at a place, `Alt+d` closes: each a line of the bus, said in the status line |
+| `table tzp:verbs` (panel `dictionary`) | what the bus and the window take now, skin's words and tezcatl's intents, with what each does: `Enter` puts it into the input line |
 
 Your settings (`lead`, `line`: `always` or `lead`, `font`, `glow`: a colour around white letters, such as `"#22b8ff"`, also in one panel of `panels`, `splash`: the picture of the start or `""`, `splash_seconds`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.
+
+## A witness work
+
+`tzp work WORK [PLACE]` puts a witness work (witness's `docs/work.md`) into the window, on a line of its own: `flow`, its steps
+(`table witness:WORK`), and a panel `w-<target>` a target, showing its terminal (`witness pane`), folded but the one of the first step
+not done. In `flow`, `Enter` opens the row's target and folds the work's others; `Alt+d` done, `Alt+x` stopped, `Alt+w` doing, `Alt+o` todo
+are written by `witness flow` (the file, the event), and the row moves to the step it leads to, its target opened. A work is shown so or by
+`witness tui`, not both (witness refuses the other).
 
 ## Xipe Totec
 

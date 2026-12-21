@@ -1,0 +1,270 @@
+"""The window's own tables in VisiData (loaded by visidata/tzp_vd.py): tzp:panels, every panel the window has or can have, and
+tzp:verbs, the dictionary of what the bus takes now. A key on a row becomes a line of the bus (said in the status line), so
+what can be done here can also be typed: the table only spares remembering it.
+
+tzp:panels   Enter  go there (unfolded first; a kind not in the skin is added where you are)
+             Alt+f  fold / unfold        Alt+a  add it at a place asked (1,2,2; empty: the line here)
+             Alt+d  close it (after a yes)
+tzp:verbs    Enter  the verb (or the line) into the window's input line, to be finished there
+witness:WORK the steps of a witness work (tzp work WORK lays it out): Enter its target's terminal, Alt+d/x/w/o a status
+Ctrl+R asks again; Alt+? says the keys."""
+import shlex
+
+from visidata import ItemColumn, Sheet, TextSheet, vd
+
+from .bus import BusError, Remote
+
+WIDTHS = {"panel": 14, "doc": 48, "place": 7, "state": 16, "what": 22, "n": 3, "mark": 4, "target": 12, "msg": 40}
+
+
+def doc_of(it):
+    """an intent's words for people, whichever key it keeps them in"""
+    for k in ("doc", "label", "title", "description"):
+        if isinstance(it.get(k), str):
+            return " ".join(it[k].split())
+    return ""
+
+
+class TzpOwn(Sheet):
+    rowtype = "rows"
+    fields = []
+    keys_said = ["Ctrl+R  ask again"]
+
+    def iterload(self):
+        yield from self.answer()
+
+    def answer(self):
+        r = Remote()
+        try:
+            rows = self.fetch(r)
+        finally:
+            r.close()
+        self.columns = []
+        for f in self.fields:
+            self.addColumn(ItemColumn(f, f, width=WIDTHS.get(f)))
+        return rows
+
+    def again(self):
+        at = self.cursorRowIndex
+        self.clearSelected()
+        try:
+            self.rows = list(self.answer())
+        except BusError as e:
+            vd.fail(str(e))
+        self.cursorRowIndex = min(at, max(0, len(self.rows) - 1))
+
+    def line(self, text, quiet=False):
+        """a line of the bus, as typed in the window's line; said in the status line"""
+        try:
+            got = Remote().ask("line", text=text)
+        except BusError as e:
+            vd.fail("%s: %s" % (text, e))
+        if not quiet:
+            vd.status("%s  -> %s" % (text, got if isinstance(got, str) else "ok"))
+        return got
+
+    def keys(self):
+        vd.push(TextSheet("keys", source=self.keys_said))
+
+
+class Panels(TzpOwn):
+    fields = ["panel", "state", "place", "doc", "what"]
+    keys_said = ["Enter  go there (unfolded first; a kind not in the skin is added where you are)", "Alt+f  fold / unfold",
+                 "Alt+a  add it at a place (1,2,2: line, order, part; empty: the line here)", "Alt+d  close it (after a yes)",
+                 "Ctrl+R  ask again"]
+
+    def fetch(self, r):
+        kinds = r.ask("catalogue") or {}
+        have = r.ask("panels") or {}
+        rows = []
+        for i, p in have.items():
+            k = i if i in kinds else i.rstrip("0123456789")
+            spec = kinds.get(k) or {}
+            state = "folded" if p.get("fold") else "open"
+            if p.get("kind") == "term":
+                state += ", runs" if p.get("pid") else ", ended"
+            elif p.get("kind") == "later":
+                state += ", not yet"
+            rows.append({"panel": i, "kind": k, "doc": spec.get("doc", ""), "place": p.get("place", ""), "state": state,
+                         "what": " ".join(spec.get("cmd") or []) or ("picture" if "scene" in spec else "shell"), "in": True})
+        for k, spec in sorted(kinds.items()):
+            if k in have:
+                continue
+            many = not spec.get("once")
+            if not many and any(row["kind"] == k for row in rows):
+                continue
+            rows.append({"panel": k, "kind": k, "doc": spec.get("doc", ""), "place": "-", "state": "addable" + (" (more)" if many and any(row["kind"] == k for row in rows) else ""),
+                         "what": " ".join(spec.get("cmd") or []) or ("picture" if "scene" in spec else "shell"), "in": False})
+        return rows
+
+    def enter(self):
+        row = self.cursorRow
+        if row["in"]:
+            self.line("focus %s" % row["panel"])
+        else:
+            self.line("skin add %s" % row["kind"])
+        self.again()
+
+    def fold(self):
+        row = self.cursorRow
+        if not row["in"]:
+            vd.fail("%s is not in the skin (Enter or Alt+a adds it)" % row["panel"])
+        self.line("skin %s %s" % ("unfold" if row["state"].startswith("folded") else "fold", row["panel"]))
+        self.again()
+
+    def add(self):
+        row = self.cursorRow
+        at = vd.input("%s at (line order part, e.g. 1,2,2; empty: the line here): " % row["kind"]).strip()
+        self.line("skin add %s%s" % (at.replace(" ", ",") + " " if at else "", row["kind"]))
+        self.again()
+
+    def close(self):
+        row = self.cursorRow
+        if not row["in"]:
+            vd.fail("%s is not in the skin" % row["panel"])
+        vd.confirm("close %s (what runs in it ends)? " % row["panel"])
+        self.line("skin del %s" % row["panel"])
+        self.again()
+
+
+class Verbs(TzpOwn):
+    fields = ["what", "doc", "by"]
+    keys_said = ["Enter  into the window's input line, to be finished there", "Ctrl+R  ask again"]
+
+    def fetch(self, r):
+        rows = [{"what": v, "doc": " ".join(str(d).split()), "by": "bus/window", "line": v + " "} for v, d in sorted((r.ask("verbs") or {}).items())]
+        help_ = r.ask("line", text="skin help") or ""
+        for part in help_.split("  (")[0].removeprefix("skin ").split(" | "):
+            part = part.strip()
+            if part:
+                rows.append({"what": "skin " + part, "doc": "", "by": "skin", "line": "skin " + part.split()[0] + " "})
+        try:
+            for i, it in sorted((r.ask("intents") or {}).items()):
+                table = bool(((it.get("result") or {}).get("table")))
+                rows.append({"what": ("table " if table else "intent ") + i, "doc": doc_of(it), "by": "intent", "line": ("table " if table else "intent ") + i})
+        except BusError:
+            pass            # no tezcatl's files: no intents
+        return rows
+
+    def enter(self):
+        try:
+            Remote().ask("prompt", text=self.cursorRow["line"])
+        except BusError as e:
+            vd.fail(str(e))
+        vd.status("in the line: " + shlex.quote(self.cursorRow["line"]))
+
+
+KINDS = {"tzp:panels": Panels, "tzp:verbs": Verbs}
+
+
+def sheet(ask, source):
+    cls = KINDS.get(ask["id"]) or KINDS.get(ask["id"].split(":", 1)[0] if ask["id"].startswith("witness:") else "")
+    if not cls:
+        raise BusError("no table %s (tzp:panels, tzp:verbs, witness:<work>)" % ask["id"])
+    s = cls(ask["id"], source=source)
+    s.ask = ask
+    return s
+
+
+for cls, key, name, call in [
+        (TzpOwn, "Ctrl+R", "tzp-own-again", "again()"), (TzpOwn, "Alt+?", "tzp-own-keys", "keys()"),
+        (Panels, "Enter", "tzp-panels-go", "enter()"), (Panels, "Alt+f", "tzp-panels-fold", "fold()"),
+        (Panels, "Alt+a", "tzp-panels-add", "add()"), (Panels, "Alt+d", "tzp-panels-close", "close()"),
+        (Verbs, "Enter", "tzp-verbs-prompt", "enter()")]:
+    cls.addCommand(key, name, "sheet." + call, name, replay=False)
+
+
+# -- a witness work: its steps, the status keys of witness tui's ①, its targets as panels of the skin -----------------
+
+MARKS = {"todo": "○", "doing": "◐", "done": "●", "stopped": "⊘"}
+
+
+def locate(work):
+    """witness locate WORK, as JSON"""
+    import json
+    import subprocess
+    try:
+        r = subprocess.run(["witness", "locate", work], capture_output=True, text=True, timeout=60)
+    except FileNotFoundError:
+        raise BusError("witness is not on PATH")
+    if r.returncode:
+        raise BusError((r.stderr or r.stdout).strip() or "witness locate failed")
+    return json.loads(r.stdout)
+
+
+def panel_of(target):
+    return "w-" + target
+
+
+def lay_out(work, place="new"):
+    """the work in the skin: its flow table, and a panel a target (only the first step's open), each folded but one"""
+    loc = locate(work)
+    steps = loc["steps"]
+    if not steps:
+        raise BusError("%s has no steps" % loc["work"])
+    now = next((s for s in steps if s.get("status") != "done"), steps[0])
+    r = Remote()
+    try:
+        got = r.ask("panel", spec={"id": "flow", "cmd": ["tzp", "table", "witness:" + work], "doc": "witness: the steps of " + loc["work"],
+                                   "ratio": 2}, place=place)
+        line = got["place"].split(",")[0]
+        names = {s["target"]: s["msg"] for s in reversed(steps)}
+        for t, it in sorted(loc["targets"].items()):
+            r.ask("panel", spec={"id": panel_of(t), "cmd": it["cmd"], "doc": "%s: %s" % (t, names.get(t, "")), "ratio": 3,
+                                 **({} if t == now["target"] else {"fold": True})}, place=line)
+        r.ask("focus", panel="flow")
+    finally:
+        r.close()
+    return "%s: the flow and %d targets on line %s (step %s, %s)" % (loc["work"], len(loc["targets"]), line, now["n"], now["target"])
+
+
+class Flow(TzpOwn):
+    fields = ["n", "mark", "target", "msg", "next"]
+    keys_said = ["Enter  its target's terminal (the work's other targets folded)", "Alt+d done  Alt+x stopped  Alt+w doing  Alt+o todo: "
+                 "written by witness flow, then to the step it leads to", "Ctrl+R  ask again"]
+
+    def fetch(self, r):
+        self.work = self.ask["id"].split(":", 1)[1]
+        loc = locate(self.work)
+        self.targets = sorted(loc["targets"])
+        return [{"n": s["n"], "mark": MARKS.get(s.get("status"), "?"), "target": s["target"], "msg": s["msg"],
+                 "next": " ".join("%s→%s" % kv for kv in sorted((s.get("next") or {}).items())), "status": s.get("status")} for s in loc["steps"]]
+
+    def show(self, target):
+        """its panel open and there; the other targets of the work folded"""
+        for t in self.targets:
+            if t != target:
+                try:
+                    Remote().ask("line", text="skin fold %s" % panel_of(t))
+                except BusError:
+                    pass        # closed by the person: nothing to fold
+        self.line("focus %s" % panel_of(target), quiet=True)
+
+    def enter(self):
+        self.show(self.cursorRow["target"])
+
+    def status(self, status):
+        import json
+        import subprocess
+        row = self.cursorRow
+        r = subprocess.run(["witness", "flow", self.work, str(row["n"]), status], capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            vd.fail((r.stderr or r.stdout).strip())
+        said = json.loads(r.stdout.strip().splitlines()[-1])
+        self.again()
+        for i, x in enumerate(self.rows):
+            if x["n"] == said["next"]:
+                self.cursorRowIndex = i
+        vd.status("step %s %s%s -> step %s" % (row["n"], status, "" if said.get("sent") else " (not sent: witness is not running)", said["next"]))
+        if said["next"] != row["n"]:
+            self.show(self.cursorRow["target"])
+
+
+KINDS["witness"] = Flow
+
+
+for cls, key, name, call in [
+        (Flow, "Enter", "tzp-flow-go", "enter()"), (Flow, "Alt+d", "tzp-flow-done", "status('done')"),
+        (Flow, "Alt+x", "tzp-flow-stopped", "status('stopped')"), (Flow, "Alt+w", "tzp-flow-doing", "status('doing')"),
+        (Flow, "Alt+o", "tzp-flow-todo", "status('todo')")]:
+    cls.addCommand(key, name, "sheet." + call, name, replay=False)

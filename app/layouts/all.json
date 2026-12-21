@@ -1,0 +1,18 @@
+{ "name": "all", "axis": "h", "ratio": [3, 2],
+  "columns": [
+    [ { "id": "edit", "ratio": 3, "editor": "kakoune", "cmd": ["kak", "-s", "{session}", "-e", "rename-client tzp"] },
+      { "ratio": 2, "parts": [
+          { "id": "shell", "ratio": 1 },
+          { "id": "claude", "ratio": 1, "cmd": ["claude"], "fold": true } ] } ],
+    [ { "id": "panels", "ratio": 3, "cmd": ["tzp", "table", "tzp:panels"] },
+      { "id": "dictionary", "ratio": 2, "cmd": ["tzp", "table", "tzp:verbs"], "fold": true },
+      { "id": "table", "ratio": 3, "cmd": [], "fold": true },
+      { "id": "picture", "ratio": 2, "scene": "scenes/citlalpol/activity.json", "fold": true },
+      { "id": "citl", "ratio": 2, "cmd": ["sh", "-c", "citl status; citl log --since 10m; exec \"${SHELL:-sh}\""], "fold": true },
+      { "id": "xipe", "ratio": 2, "cmd": ["tzp", "xipe"], "fold": true },
+      { "id": "functions", "ratio": 3, "cmd": ["tzp", "table", "xipe:functions"], "fold": true },
+      { "id": "rows", "ratio": 3, "cmd": ["tzp", "table", "xipe:rows"], "fold": true },
+      { "id": "classes", "ratio": 2, "cmd": ["tzp", "table", "xipe:classes"], "fold": true },
+      { "id": "killring", "ratio": 2, "cmd": ["killring", "pick", "--to", "tzp paste"], "fold": true },
+      { "id": "witness", "ratio": 3, "cmd": ["witness", "tui"], "fold": true },
+      { "id": "codex", "ratio": 3, "cmd": ["codex"], "fold": true } ] ] }

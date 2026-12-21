@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The whole window on a virtual display of its own, with an Emacs, a socket and a git repository of its own; nothing of
 # yours is touched. nix run .#e2e (the package), or in nix develop: app/test/e2e.sh (the files here)
-A=$(cd "$(dirname "$0")/.." && pwd); S=$(mktemp -d); mkdir -p "$S"/{cache,cfg,rec,state}; mkdir -m 700 "$S/run"
-export PATH=${TZP_BIN:-$A/bin}:$PATH TZP_SOCKET=$S/run/bus.sock TZP_EMACS_SERVER=tzptest$$ XDG_CACHE_HOME=$S/cache XDG_CONFIG_HOME=$S/cfg XDG_STATE_HOME=$S/state \
+A=$(cd "$(dirname "$0")/.." && pwd); S=$(mktemp -d); mkdir -p "$S"/{bin,cache,cfg,rec,state}; mkdir -m 700 "$S/run"
+export PATH=${TZP_BIN:-$A/bin}:$S/bin:$PATH TZP_SOCKET=$S/run/bus.sock TZP_EMACS_SERVER=tzptest$$ XDG_CACHE_HOME=$S/cache XDG_CONFIG_HOME=$S/cfg XDG_STATE_HOME=$S/state \
   GSK_RENDERER=cairo GDK_BACKEND=x11 SHELL=/bin/sh; unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XMODIFIERS
 export GTK_IM_MODULE=gtk-im-context-simple   # your input method is not typed into
 [ -n "$TZP_BIN" ] && unset GTK_PATH GI_TYPELIB_PATH PYTHONPATH GDK_PIXBUF_MODULE_FILE TZP_ENV_BEFORE
@@ -149,6 +149,36 @@ printf given | tzp paste shell; check "tzp paste" 'last shell | grep -q given'; 
 set -- $(rect edit); xdotool mousemove $(( $1 + $3 + 2 )) 300 mousedown 1 mousemove_relative -- -200 0 mousemove_relative -- -100 0 mouseup 1
 check "a border dragged" '[ $(wide edit) -lt 450 ]'
 [ -n "$SHOT" ] && tzp shot "$SHOT-skin.png" >/dev/null
+# folding, Tab, the third level, the skin of all, the panels' table and the dictionary
+tzp focus shell; xdotool key $F12 f; check "the lead key's f folds the panel here" 'tzp skin | grep -q " shell:[0-9]*~"'
+xdotool key $F12 colon; xdotool type "skin unf"; xdotool key Tab; xdotool type "sh"; xdotool key Tab Return
+check "Tab completes skin's words and the panels" '! tzp skin | grep -q "~"'; xdotool key Escape
+tzp skin add 1,2,2 shell >/dev/null
+check "a third level: 1,2,2 beside 1,2" '[ "$(rect shell | cut -d" " -f2)" = "$(rect shell2 | cut -d" " -f2)" ] && tzp panels | grep -q "\"place\": \"1,2,2\""'
+tzp skin! del shell2 >/dev/null
+tzp skin! read all >/dev/null
+check "the skin of all: the folded ones are not started" 'tzp panels | python3 -c "import json,sys;p=json.load(sys.stdin)[\"claude\"];sys.exit(not (p[\"kind\"]==\"later\" and p[\"fold\"] and p[\"place\"]==\"1,2,2\"))"'
+check "the panels' table" 'tzp read panels | grep -q "claude.*folded"'
+tzp focus dictionary; check "a folded one goes when focused, and starts" 'tzp read dictionary | grep -q "catalogue.*the panels"'
+[ -n "$SHOT" ] && tzp shot "$SHOT-all.png" >/dev/null
+tzp skin! read mine >/dev/null
+# a witness work: a witness of this test's own (only what tzp asks of it: locate, pane, flow)
+cat >"$S/bin/witness" <<J
+#!/bin/sh
+case "\$1" in
+  locate) echo '{"version":1,"work":"lean","steps":[{"n":1,"target":"a","msg":"start a","status":"todo","next":{"done":2}},{"n":2,"target":"b","msg":"check b","status":"todo","next":{}}],
+          "targets":{"a":{"cmd":["witness","pane","lean","a"]},"b":{"cmd":["witness","pane","lean","b"]}}}' ;;
+  pane) echo "target-\$3"; exec sleep 600 ;;
+  flow) echo "\$*" >>"$S/flow.log"; echo '{"work":"lean","step":1,"status":"done","next":2,"sent":false}' ;;
+esac
+J
+chmod +x "$S/bin/witness"
+tzp work lean >/dev/null
+check "a work: its steps, its first target open, the other folded and not started" 'tzp read flow | grep -q "1.*○.*a" && tzp read w-a | grep -q target-a && tzp panels | python3 -c "import json,sys;sys.exit(json.load(sys.stdin)[\"w-b\"][\"kind\"] != \"later\")"'
+tzp send flow "$(printf '\033d')" enter=false
+check "Alt+d: witness flow, then the step it leads to, its target there" 'grep -q "flow lean 1 done" $S/flow.log && tzp read w-b | grep -q target-b && tzp skin | grep -q "w-a:[0-9]*~"'
+[ -n "$SHOT" ] && tzp shot "$SHOT-work.png" >/dev/null
+tzp skin! read mine >/dev/null
 # the bus goes on without the window
 printf '{"columns":["id","input","line","wait","auto","status","note"],"rows":[["1","t","publish a"],["2","shell","echo x;e","0.2"],["3","t","publish b"]]}' >"$S/b3.json"
 st() { python3 -c "import json;print(*[r[5] or '-' for r in json.load(open('$S/b3.json'))['rows']])"; }

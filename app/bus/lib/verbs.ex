@@ -14,7 +14,7 @@ defmodule TzpBus.Verbs do
     "line" => "text, cwd: a line as it is typed",
     "intents" => "tezcatl's declarations, by id",
     "intent" => "id, params, confirm: in the Emacs without a window",
-    "table" => "id, params: an intent's answer, or xipe:functions, xipe:rows, xipe:classes, xipe:<method>, in VisiData (the panel table)",
+    "table" => "id, params: an intent's answer, or xipe:functions, xipe:rows, xipe:classes, xipe:<method>, tzp:panels, tzp:verbs, in VisiData (the panel table)",
     "book" => "id, out: an intent's answer as a run book (its result.book)",
     "run" => "book=<path>: its rows one by one",
     "stop" => "the running book: stop in every empty status",

@@ -1,9 +1,10 @@
 //! The window: the panels (terminals and pictures) as the skin says, the input line and the keys. It takes its verbs on at
 //! the bus, which brings it what others ask; what needs no window is the bus's (bus/lib/verbs.ex).
 use crate::board::Board;
+use crate::dock::{self, Dock, LEAD};
 use crate::link::{Heard, Link};
 use crate::picture::Picture;
-use crate::skin::{HELP, Res, Skin, Spec, id};
+use crate::skin::{HELP, Res, Skin, Spec, folded, id};
 use crate::term::{Place, Term, home, words};
 use gtk::{gdk, glib, graphene, prelude::*};
 use regex_lite::Regex;
@@ -22,12 +23,17 @@ const CSS: &str = "
 .picture { background: #120a26; }
 .splash { background: radial-gradient(ellipse at center, #e6dff5 0%, #a799d0 45%, #120a26 100%); }
 .name { padding: 0 6px; font-size: 11px; color: #b3a6d9; background: #17112a; } .here > .name { color: #fff; }
+.folded { background: #17112a; } .bottom { background: #17112a; }
+.folded > .name { color: #8d80b5; background: #1e1636; min-height: 20px; } .folded.here > .name { color: #fff; }
 .line { border-radius: 0; min-height: 26px; }
 .said { padding: 2px 8px; font-size: 12px; color: #c9b8e8; background: #17112a; } .said.bad { color: #ff9a8a; }
 ";
 
-const VERBS: [(&str, &str); 11] = [
-    ("panels", "the panels and what they hold"),
+const VERBS: [(&str, &str); 14] = [
+    ("panel", "spec={id, ...the panel's keys}, place (line order part, 1,2,2, or new: a line of its own), fold: a panel given whole"),
+    ("catalogue", "the panels skin add can add, with what each is (doc)"),
+    ("prompt", "text: put into the input line, to be finished and entered by a person"),
+    ("panels", "the panels and what they hold: kind, place, fold, rect"),
     ("skin", "words, force: (skin help)"),
     ("focus", "panel"),
     ("send", "to, text, enter=true: typed into that terminal as it is"),
@@ -50,6 +56,8 @@ struct Scene {
 enum Panel {
     Term(Rc<Term>),
     Scene(Rc<Scene>),
+    /// folded before it was ever opened: nothing runs yet; it is made when it is unfolded
+    Later(Spec, gtk::Box),
 }
 
 impl Scene {
@@ -70,18 +78,21 @@ impl Panel {
         match self {
             Panel::Term(t) => t.spec.clone(),
             Panel::Scene(s) => s.spec.borrow().clone(),
+            Panel::Later(s, _) => s.clone(),
         }
     }
     fn view(&self) -> gtk::Widget {
         match self {
             Panel::Term(t) => t.view.clone().upcast(),
             Panel::Scene(s) => s.view.clone().upcast(),
+            Panel::Later(_, b) => b.clone().upcast(),
         }
     }
     fn info(&self) -> (&'static str, Value) {
         match self {
             Panel::Term(t) => ("term", t.info()),
             Panel::Scene(s) => ("picture", s.picture.borrow().as_ref().map_or(json!({"scene": null}), Picture::info)),
+            Panel::Later(..) => ("later", json!({"pid": null})),
         }
     }
     fn end(&self) {
@@ -114,6 +125,32 @@ pub struct Window {
     lead: (gdk::Key, gdk::ModifierType),
     leading: Cell<bool>,
     past: RefCell<(Vec<String>, usize)>,
+    /// an input method is composing in the line (its Up, Down, Escape are the input method's then)
+    composing: Cell<bool>,
+    dock: RefCell<Option<Rc<Dock>>>,
+    /// what Tab completes from: the verbs the bus and the window take (asked again after each line)
+    verbs: RefCell<Vec<String>>,
+    /// Up and Down in the line: only the past lines that begin as the line began
+    prefix: RefCell<String>,
+}
+
+/// the words after skin
+const SKIN_WORDS: [&str; 24] = [
+    "primary", "secondary", "tertiary", "main", "sub", "tert", "axis", "equal", "zoom", "unzoom", "add", "del", "switch", "focus",
+    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line",
+];
+
+/// the longest beginning they all have
+fn common(words: &[String]) -> String {
+    let Some(first) = words.first() else { return String::new() };
+    let mut n = first.len();
+    for w in words {
+        n = n.min(first.bytes().zip(w.bytes()).take_while(|(a, b)| a == b).count());
+    }
+    while !first.is_char_boundary(n) {
+        n -= 1;
+    }
+    first[..n].to_string()
 }
 
 thread_local! { static WINDOW: RefCell<Option<Rc<Window>>> = const { RefCell::new(None) }; }
@@ -132,8 +169,14 @@ fn read_json(path: &Path) -> Res<Value> {
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// what a panel is, without where and how large it is shown
 fn bare(spec: &Spec) -> Spec {
-    spec.iter().filter(|(k, _)| *k != "ratio").map(|(k, v)| (k.clone(), v.clone())).collect()
+    spec.iter().filter(|(k, _)| !["ratio", "fold", "doc"].contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+/// a panel's kind in the settings' panels: its id, or its id without the number skin add gave it (shell3)
+fn kind<'a>(panels: &'a Spec, ident: &str) -> Option<&'a Spec> {
+    panels.get(ident).or_else(|| panels.get(ident.trim_end_matches(|c: char| c.is_ascii_digit()))).and_then(Value::as_object)
 }
 
 fn text<'a>(a: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -202,7 +245,7 @@ impl Window {
         let always = word("line")? != "lead";
 
         let css = gtk::CssProvider::new();
-        css.load_from_string(CSS);
+        css.load_from_string(&format!("{CSS}{}", dock::CSS));
         gtk::style_context_add_provider_for_display(&gdk::Display::default().ok_or("no display")?, &css, 600);
         let win = gtk::ApplicationWindow::builder().application(app).title("tezcatlipoca").default_width(1400).default_height(900)
             .icon_name("tezcatlipoca").build(); // an icon of that name in your icon theme, if there is one
@@ -218,7 +261,8 @@ impl Window {
             app_dir: start.app_dir.clone(), place, link: RefCell::default(), waiting: RefCell::default(), asked: Cell::new(0),
             win, board: Board::new(), said: label("said"), entry, over, splash: RefCell::default(),
             panels: RefCell::default(), boxes: RefCell::default(), here: RefCell::default(), was: RefCell::default(),
-            lead, leading: Cell::new(false), past: RefCell::default(), config,
+            lead, leading: Cell::new(false), past: RefCell::default(), composing: Cell::new(false), config,
+            dock: RefCell::default(), verbs: RefCell::default(), prefix: RefCell::default(),
         });
         let first = Skin::new(&read_json(&w.skin_file(&start.skin)?)?)?;
         // one window only: the bus refuses a second, before anything starts in it
@@ -227,13 +271,34 @@ impl Window {
         let link = Link::new(&start.socket, verbs.into(), info, |h| later(move |w| w.heard(h)))?;
         w.link.replace(Some(link));
 
+        let d = Dock::new(w.config["lead"].as_str().unwrap_or("F12"), glib::clone!(#[weak] w, move |ch| {
+            w.dock_hit(ch);
+            w.led(ch);
+        }));
+        d.view.set_visible(w.config.get("dock") != Some(&Value::Bool(false)));
+        w.dock.replace(Some(d.clone()));
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         outer.append(&w.board);
-        outer.append(&w.said);
-        outer.append(&w.entry);
+        let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        bottom.add_css_class("bottom");
+        let line = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::End).build();
+        line.append(&w.said);
+        line.append(&w.entry);
+        bottom.append(&line);
+        bottom.append(&d.view);
+        outer.append(&bottom);
+        w.learn();
         w.over.set_child(Some(&outer));
         w.win.set_child(Some(&w.over));
         w.entry.connect_activate(glib::clone!(#[weak] w, move |_| w.entered()));
+        // the keys are taken before the line's input method sees them: while it composes (a conversion's candidates, say),
+        // Up, Down and Escape are left to it
+        if let Some(text) = w.entry.delegate() {
+            text.connect_local("preedit-changed", false, glib::clone!(#[weak] w, #[upgrade_or] None, move |a| {
+                w.composing.set(a.get(1).and_then(|v| v.get::<String>().ok()).is_some_and(|p| !p.is_empty()));
+                None
+            }));
+        }
         let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
         keys.connect_key_pressed(glib::clone!(#[weak] w, #[upgrade_or] glib::Propagation::Proceed, move |_, key, _, mods| w.key(key, mods).into()));
         w.win.add_controller(keys);
@@ -252,7 +317,7 @@ impl Window {
             return Err(e);
         }
         w.win.present();
-        if let Some(i) = w.board.with(|s| s.ids().first().cloned()) {
+        if let Some(i) = w.first_open() {
             w.focus(&i)?;
         }
         w.say(&format!("{}, then : the line, a number or hjkl a panel, z zoom, = equal, y copy, p paste, v the clipboard", w.config["lead"].as_str().unwrap()), false);
@@ -359,7 +424,7 @@ impl Window {
                 let w = words(a.get("words")).unwrap_or_default();
                 self.skin(&w.iter().map(String::as_str).collect::<Vec<_>>(), a.get("force") == Some(&Value::Bool(true)))
             }
-            "focus" => self.focus(need(a, "panel")?).map(none),
+            "focus" => self.go_to(need(a, "panel")?).map(none),
             "send" => {
                 let t = self.term(need(a, "to")?)?;
                 t.running()?;
@@ -380,7 +445,9 @@ impl Window {
                     Some(Value::String(s)) => glib::shell_parse_argv(s).map_err(|e| e.to_string())?.iter().map(|w| w.to_string_lossy().into_owned()).collect(),
                     v => words(v).ok_or("\"cmd\" is needed")?,
                 };
-                self.term(need(a, "panel")?)?.give(&self.place, &cmd, text(a, "cwd")).map(none)
+                let panel = need(a, "panel")?;
+                self.unfold(panel)?; // a table asked for is to be seen
+                self.term(panel)?.give(&self.place, &cmd, text(a, "cwd")).map(none)
             }
             "show" => {
                 let path = self.find(need(a, "scene")?)?;
@@ -391,6 +458,23 @@ impl Window {
                 scene.ok_or("no picture panel")?.show(&path).map(none)
             }
             "shot" => self.shot(need(a, "path")?),
+            "catalogue" => Ok(self.config["panels"].clone()),
+            "panel" => {
+                let spec = a.get("spec").and_then(Value::as_object).ok_or("\"spec\" is needed: {\"id\": ..., ...}")?.clone();
+                let place = text(a, "place").unwrap_or("");
+                let words: Vec<&str> = place.split_whitespace().collect();
+                let mut new = self.current();
+                let i = new.put(&words, spec, self.here.borrow().as_deref().unwrap_or(""))?;
+                self.change(new, false)?;
+                Ok(json!({"id": i, "place": self.board.with(|s| s.place(&i).map(|p| s.shown(p)))}))
+            }
+            "prompt" => {
+                self.entry.set_visible(true);
+                self.entry.set_text(text(a, "text").unwrap_or(""));
+                self.entry.grab_focus();
+                self.entry.set_position(-1);
+                Ok(Value::Null)
+            }
             _ => Err(format!("no verb {verb}")),
         }
     }
@@ -402,7 +486,8 @@ impl Window {
             let (kind, info) = panels.get(&i)?.info();
             let at = self.boxes.borrow().get(&i).and_then(|(b, _)| b.compute_bounds(&self.board)).unwrap_or(graphene::Rect::zero());
             let rect = [at.x(), at.y(), at.width(), at.height()].map(|n| n.round() as i64);
-            let mut out = json!({"kind": kind, "here": here.as_deref() == Some(&i), "rect": rect});
+            let (at, fold) = self.board.with(|s| s.place(&i).map(|p| (s.shown(p), s.get(&i).is_some_and(folded)))).unwrap_or_default();
+            let mut out = json!({"kind": kind, "here": here.as_deref() == Some(&i), "rect": rect, "place": at, "fold": fold});
             out.as_object_mut()?.extend(info.as_object()?.clone());
             Some((i, out))
         };
@@ -431,9 +516,15 @@ impl Window {
     fn current(&self) -> Skin {
         let mut skin = self.board.with(|s| s.clone());
         let panels = self.panels.borrow();
-        for p in skin.columns.iter_mut().flatten() {
+        for p in skin.panels_mut() {
             if let Some(now) = panels.get(id(p)) {
+                let fold = p.get("fold").cloned();
                 p.extend(now.spec());
+                // folded or not is the skin's
+                match fold {
+                    Some(f) => p.insert("fold".into(), f),
+                    None => p.shift_remove("fold"),
+                };
             }
         }
         skin
@@ -444,9 +535,16 @@ impl Window {
             ["help", ..] => return Ok(format!("skin {HELP}").into()),
             ["list"] => return Ok(json!(self.skins())),
             ["window", a @ ..] => return self.size(a).map(|_| Value::Null),
+            ["dock", on @ ("on" | "off")] => {
+                if let Some(d) = self.dock.borrow().as_ref() {
+                    d.view.set_visible(*on == "on");
+                }
+                return Ok(Value::Null);
+            }
+            ["dock", ..] => return Err("skin dock on | off".into()),
             ["read", name] => {
                 self.change(Skin::new(&read_json(&self.skin_file(name)?)?)?, force)?;
-                if self.here.borrow().is_none() && let Some(i) = self.board.with(|s| s.ids().first().cloned()) {
+                if self.here.borrow().is_none() && let Some(i) = self.first_open() {
                     self.focus(&i)?;
                 }
             }
@@ -459,7 +557,7 @@ impl Window {
                 let goal = new.command(words, self.here.borrow().as_deref(), self.config["panels"].as_object().unwrap())?;
                 self.change(new, force)?;
                 if let Some(goal) = goal {
-                    self.focus(&goal)?;
+                    self.go_to(&goal)?;
                 }
             }
         }
@@ -505,7 +603,7 @@ impl Window {
     /// the window made as the skin says: the panels that stay go on, new ones start, the others end
     fn change(self: &Rc<Self>, skin: Skin, force: bool) -> Res<()> {
         let had: Vec<(String, Panel)> = self.panels.borrow().iter().map(|(i, p)| (i.clone(), p.clone())).collect();
-        let stays = |i: &str, p: &Panel| skin.panels().any(|s| id(s) == i && bare(s) == bare(&p.spec()));
+        let stays = |i: &str, p: &Panel| skin.panels().any(|s| id(s) == i && bare(s) == bare(&p.spec()) && (folded(s) || !matches!(p, Panel::Later(..))));
         let gone: Vec<&(String, Panel)> = had.iter().filter(|(i, p)| !stays(i, p)).collect();
         for (i, p) in &gone {
             if let (Panel::Term(t), false) = (p, force) && let Some(why) = t.busy() {
@@ -518,7 +616,8 @@ impl Window {
             if had.iter().any(|(h, _)| h == i) && !gone.iter().any(|(g, _)| g == i) {
                 continue;
             }
-            match self.make(bare(spec)) {
+            let made = if folded(spec) { Ok(Panel::Later(bare(spec), gtk::Box::new(gtk::Orientation::Vertical, 0))) } else { self.make(bare(spec)) };
+            match made {
                 Ok(p) => new.push((i.to_string(), p)),
                 Err(e) => {
                     new.iter().for_each(|(_, p)| p.end());
@@ -538,10 +637,22 @@ impl Window {
         for (i, p) in new {
             self.put(&i, p);
         }
-        for (n, i) in skin.ids().iter().enumerate() {
-            if let Some((_, name)) = self.boxes.borrow().get(i) {
-                name.set_text(&format!("{} {i}", n + 1));
+        let catalogue = self.config["panels"].as_object().unwrap();
+        for (n, (i, at, fold)) in skin.places().iter().enumerate() {
+            let boxes = self.boxes.borrow();
+            let Some((b, name)) = boxes.get(i) else { continue };
+            let own = skin.get(i).and_then(|p| p.get("doc")).and_then(Value::as_str);
+            let doc = own.or_else(|| kind(catalogue, i).and_then(|k| k.get("doc")).and_then(Value::as_str)).unwrap_or("");
+            // folded: the name bar says what it is, a click opens it
+            name.set_text(&if *fold && !doc.is_empty() { format!("▸ {} {i}  {doc}", n + 1) } else if *fold { format!("▸ {} {i}", n + 1) } else { format!("{} {i}", n + 1) });
+            name.set_tooltip_text(Some(&format!("{at}{}", if doc.is_empty() { String::new() } else { format!(": {doc}") })));
+            if let Some(view) = self.panels.borrow().get(i).map(Panel::view) {
+                view.set_visible(!fold);
             }
+            if *fold { b.add_css_class("folded") } else { b.remove_css_class("folded") }
+        }
+        if let Some(d) = self.dock.borrow().as_ref() {
+            d.panels(&skin.places().into_iter().map(|(i, _, f)| (i, f)).collect::<Vec<_>>());
         }
         self.board.with(|s| *s = skin);
         self.board.queue_resize();
@@ -574,6 +685,14 @@ impl Window {
         }
         let name = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
         name.add_css_class("name");
+        let click = gtk::GestureClick::new();
+        let i = ident.to_string();
+        click.connect_released(glib::clone!(#[weak(rename_to = w)] self, move |_, _, _, _| {
+            if let Err(e) = w.go_to(&i) {
+                w.say(&e, true);
+            }
+        }));
+        name.add_controller(click);
         b.append(&name);
         b.append(&p.view());
         let f = gtk::EventControllerFocus::new();
@@ -605,6 +724,7 @@ impl Window {
     fn term(&self, ident: &str) -> Res<Rc<Term>> {
         match self.panel(ident)? {
             Panel::Term(t) => Ok(t),
+            Panel::Later(..) => Err(format!("{ident} is folded and nothing runs in it yet (skin unfold {ident})")),
             _ => Err(format!("{ident} is a picture, not a terminal")),
         }
     }
@@ -612,6 +732,26 @@ impl Window {
     fn focus(&self, ident: &str) -> Res<()> {
         self.panel(ident)?.view().grab_focus();
         Ok(())
+    }
+
+    /// there, opened first if it is folded
+    fn go_to(self: &Rc<Self>, ident: &str) -> Res<()> {
+        self.unfold(ident)?;
+        self.focus(ident)
+    }
+
+    /// a folded panel opened (made, if nothing ran in it yet)
+    fn unfold(self: &Rc<Self>, ident: &str) -> Res<()> {
+        if self.board.with(|s| s.get(ident).is_some_and(folded)) {
+            let mut new = self.current();
+            new.command(&["unfold", ident], self.here.borrow().as_deref(), self.config["panels"].as_object().unwrap())?;
+            self.change(new, false)?;
+        }
+        Ok(())
+    }
+
+    fn first_open(&self) -> Option<String> {
+        self.board.with(|s| s.panels().find(|p| !folded(p)).or_else(|| s.panels().next()).map(|p| id(p).to_string()))
     }
 
     fn find(&self, path: &str) -> Res<PathBuf> {
@@ -630,22 +770,40 @@ impl Window {
                 return false; // on the way to : or =
             }
             self.leading.set(false);
-            self.led(key.to_unicode().unwrap_or('\0'));
+            let ch = key.to_unicode().unwrap_or('\0');
+            self.dock_hit(ch);
+            self.led(ch);
             return true;
         }
         if key == self.lead.0 && mods == self.lead.1 {
             self.leading.set(true);
+            if let Some(d) = self.dock.borrow().as_ref() {
+                d.leading(true);
+            }
             return true;
         }
         if !(self.entry.has_focus() || gtk::prelude::GtkWindowExt::focus(&self.win).is_some_and(|w| w.is::<gtk::Text>())) {
             return false;
         }
+        if self.composing.get() {
+            return false;
+        }
+        // (the focus is in the line's text, not the entry itself)
+        if key == gdk::Key::Tab && mods.is_empty() {
+            self.complete();
+            return true;
+        }
         let (past, at) = &mut *self.past.borrow_mut();
         match key {
             gdk::Key::Escape => self.leave(),
             gdk::Key::Up | gdk::Key::Down if !past.is_empty() => {
-                *at = if key == gdk::Key::Up { at.saturating_sub(1) } else { (*at + 1).min(past.len()) };
-                self.entry.set_text(past.get(*at).map_or("", String::as_str));
+                if *at == past.len() {
+                    self.prefix.replace(self.entry.text().to_string());
+                }
+                let prefix = self.prefix.borrow().clone();
+                let fits = |i: &usize| past[*i].starts_with(&prefix);
+                *at = if key == gdk::Key::Up { (0..*at).rev().find(fits).unwrap_or(*at) } else { (*at + 1..past.len()).find(fits).unwrap_or(past.len()) };
+                self.entry.set_text(past.get(*at).map_or(prefix.as_str(), String::as_str));
                 self.entry.set_position(-1);
             }
             _ => return false,
@@ -664,6 +822,17 @@ impl Window {
             '=' => &["equal"],
             'z' if zoomed => &["unzoom"],
             'z' => &["zoom"],
+            'f' => &["fold"],
+            '?' => {
+                let keys: Vec<String> = LEAD.iter().map(|(k, w)| format!("{k} {w}")).collect();
+                return self.say(&format!("{}, then: 1-9 a panel  {}", self.config["lead"].as_str().unwrap_or(""), keys.join("  ")), false);
+            }
+            '0' => {
+                if let Some(d) = self.dock.borrow().as_ref() {
+                    d.view.set_visible(!d.view.is_visible());
+                }
+                return;
+            }
             ':' => {
                 self.entry.set_visible(true);
                 self.entry.grab_focus();
@@ -671,7 +840,9 @@ impl Window {
             }
             '1'..='9' => {
                 let i = self.board.with(|s| s.ids().get(ch as usize - '1' as usize).cloned());
-                let _ = i.map(|i| self.focus(&i));
+                if let Some(Err(e)) = i.map(|i| self.go_to(&i)) {
+                    self.say(&e, true);
+                }
                 return;
             }
             'y' => return self.copy(),
@@ -718,8 +889,67 @@ impl Window {
         self.ask("line", json!({"text": line, "cwd": self.place.cwd}), Box::new(move |ok, v| {
             if let Some(w) = w.upgrade() {
                 w.tell(ok, v);
+                w.learn();
             }
         }));
+    }
+
+    fn dock_hit(&self, ch: char) {
+        if let Some(d) = self.dock.borrow().as_ref() {
+            d.leading(false);
+            d.hit(ch);
+        }
+    }
+
+    /// the verbs, from the bus (what it and the window take now)
+    fn learn(self: &Rc<Self>) {
+        let w = Rc::downgrade(self);
+        self.ask("verbs", json!({}), Box::new(move |ok, v| {
+            if let (true, Some(w), Value::Object(v)) = (ok, w.upgrade(), v) {
+                let mut all: Vec<String> = v.keys().cloned().chain(["skin!", "intent!", "xipe"].map(String::from)).collect();
+                all.sort();
+                all.dedup();
+                w.verbs.replace(all);
+            }
+        }));
+    }
+
+    /// Tab: the word at the end of the line, from the verbs, skin's words, the panels, the kinds of panels, the skins
+    fn complete(&self) {
+        let text = self.entry.text().to_string();
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let (done, part) = if text.is_empty() || text.ends_with(' ') { (&words[..], "") } else { (&words[..words.len() - 1], *words.last().unwrap()) };
+        let ids = || self.board.with(|s| s.ids());
+        let kinds = || self.config["panels"].as_object().map_or(vec![], |p| p.keys().cloned().collect());
+        let from: Vec<String> = match done {
+            [] => self.verbs.borrow().clone(),
+            ["skin" | "skin!"] => SKIN_WORDS.map(String::from).to_vec(),
+            ["skin" | "skin!", "add", ..] => [kinds(), vec!["line".into()]].concat(),
+            ["skin" | "skin!", "read"] => self.skins(),
+            ["skin" | "skin!", "focus" | "del" | "save", ..] => ids(),
+            ["skin" | "skin!", "fold" | "unfold"] => [ids(), vec!["all".into()]].concat(),
+            ["skin" | "skin!", "switch"] => ["ver", "hor", "ter"].map(String::from).to_vec(),
+            ["skin" | "skin!", "axis"] => ["h", "v"].map(String::from).to_vec(),
+            ["skin" | "skin!", "window"] => ["max", "full", "normal"].map(String::from).to_vec(),
+            ["skin" | "skin!", "dock"] => ["on", "off"].map(String::from).to_vec(),
+            ["focus" | "send" | "read" | "selection" | "paste" | "spawn" | "row" | "close"] => ids(),
+            ["table"] => ["tzp:panels", "tzp:verbs", "xipe:functions", "xipe:rows", "xipe:classes"].map(String::from).to_vec(),
+            _ => vec![],
+        };
+        let fits: Vec<String> = from.into_iter().filter(|w| w.starts_with(part)).collect();
+        let head = text[..text.len() - part.len()].to_string();
+        match fits.len() {
+            0 => self.say(&format!("nothing to complete {part:?} with"), true),
+            1 => {
+                self.entry.set_text(&format!("{head}{} ", fits[0]));
+                self.entry.set_position(-1);
+            }
+            _ => {
+                self.entry.set_text(&format!("{head}{}", common(&fits)));
+                self.entry.set_position(-1);
+                self.say(&fits.join("  "), false);
+            }
+        }
     }
 
     fn tell(&self, ok: bool, v: Value) {

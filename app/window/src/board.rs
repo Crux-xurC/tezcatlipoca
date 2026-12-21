@@ -7,6 +7,7 @@ struct Taken {
     border: Border,
     /// moved along x
     across: bool,
+    /// of what it divides: the window, or a line for parts
     size: i64,
     start: Vec<i64>,
 }
@@ -58,9 +59,9 @@ impl Board {
         let b: Board = glib::Object::builder().property("hexpand", true).property("vexpand", true).property("overflow", gtk::Overflow::Hidden).build();
         let drag = gtk::GestureDrag::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
         drag.connect_drag_begin(glib::clone!(#[weak] b, move |g, x, y| {
-            let taken = b.border(x, y).map(|(border, across)| {
+            let taken = b.border(x, y).map(|(border, across, size)| {
                 let start = b.with(|s| s.beside(border));
-                Taken { border, across, size: if across { b.width() } else { b.height() } as i64, start }
+                Taken { border, across, size, start }
             });
             g.set_state(if taken.is_some() { gtk::EventSequenceState::Claimed } else { gtk::EventSequenceState::Denied });
             b.imp().taken.replace(taken);
@@ -76,16 +77,16 @@ impl Board {
         b.add_controller(drag);
         let motion = gtk::EventControllerMotion::new();
         motion.connect_motion(glib::clone!(#[weak] b, move |_, x, y| {
-            b.set_cursor_from_name(b.border(x, y).map(|(_, across)| if across { "col-resize" } else { "row-resize" }));
+            b.set_cursor_from_name(b.border(x, y).map(|(_, across, _)| if across { "col-resize" } else { "row-resize" }));
         }));
         b.add_controller(motion);
         b
     }
 
-    /// the border at a point, and whether it moves along x
-    fn border(&self, x: f64, y: f64) -> Option<(Border, bool)> {
+    /// the border at a point, whether it moves along x, and the size of what it divides
+    fn border(&self, x: f64, y: f64) -> Option<(Border, bool, i64)> {
         let (w, h) = (self.width() as i64, self.height() as i64);
-        self.with(|s| s.border(x, y, w, h).map(|b| (b, b.0.is_none() == (s.axis == 'h'))))
+        self.with(|s| s.border(x, y, w, h))
     }
 
     /// the skin shown now
