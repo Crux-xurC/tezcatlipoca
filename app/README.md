@@ -51,11 +51,14 @@ into it.
 | `skin switch ver a b [line]` / `skin switch hor a b` / `skin switch ter a b [line order]` | swap places / lines / parts |
 | `skin focus <panel>` / `x` / `x -` / `y` / `y -` | go there |
 | `skin save [name]` / `skin read <name>` / `skin list` | kept in `~/.local/state/tezcatlipoca/skins/` |
+| `skin color [<panel>\|<place>] frame\|bar\|text\|back\|glow <colour>\|none` | a panel's own colour (the one here without a panel): its frame, its name bar, a terminal's letters, its background, the glow around the letters; `#ff8800`, `#f80`, `orange`, `rgba(...)`; `none` takes it away. What runs in it goes on; `skin save` keeps it |
 | `skin window 1400x900\|max\|full\|normal` / `skin dock on\|off` | the window itself / the dock |
 | `table tzp:panels` (panel `panels`) | every panel there is and can be: what it is, its place, folded or not, whether it runs. `Enter` goes there (adds it if it is not there), `Alt+f` folds, `Alt+a` adds at a place, `Alt+d` closes: each a line of the bus, said in the status line |
 | `table tzp:verbs` (panel `dictionary`) | what the bus and the window take now, skin's words and tezcatl's intents, with what each does: `Enter` puts it into the input line |
 
 Your settings (`lead`, `line`: `always` or `lead`, `font`, `glow`: a colour around white letters, such as `"#22b8ff"`, also in one panel of `panels`, `splash`: the picture of the start or `""`, `splash_seconds`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.
+
+Colours, from the narrowest: a panel's own in the skin (`skin color`), then its kind's in `panels` (`"frame"`, `"bar"`, `"text"`, `"back"`, `"glow"`, as `{"shell": {"frame": "#ff8800"}}`), then the window's. The window's look as a whole is yours in `~/.config/tezcatlipoca/style.css`, GTK's CSS read over the window's own: `.panel` (`.here`: the one here, `.folded`), `.name` (the name bar), `.said`, `.line`, `.bottom`, `vte-terminal`. A panel's own colours are over style.css.
 
 ## A witness work
 

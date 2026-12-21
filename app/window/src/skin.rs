@@ -23,10 +23,12 @@ pub const GAP: i64 = 4;
 /// a folded panel's thickness: across x (wide enough to read its name), across y (one line of its name)
 pub const BAR_X: i64 = 120;
 pub const BAR_Y: i64 = 22;
+/// a panel's own colours (keys of its spec): its frame, its name bar, a terminal's letters and background, the glow around them
+pub const COLOURS: [&str; 5] = ["frame", "bar", "text", "back", "glow"];
 pub const HELP: &str = "primary (main) 1,2 | secondary (sub) 1,2 [line] | tertiary (tert) 1,2 [line order] | axis h/v | \
 equal [-m/-s/-t] | zoom [-m/-s/-t] [n] | unzoom | add [line [order [part]]] <panel> | add line [n] | del <panel> / <place> | \
 del line [n] | switch ver a b [line] | switch hor a b | switch ter a b [line order] | focus <panel> / <place> / x / x - / y / y - | \
-fold [<panel> / all] | unfold [<panel> / all] | name <name> | save [name] | read <name> | list | window WxH/max/full/normal  \
+fold [<panel> / all] | unfold [<panel> / all] | color [<panel> / <place>] frame/bar/text/back/glow <colour>/none | name <name> | save [name] | read <name> | list | window WxH/max/full/normal  \
 (a place: line order [part], or 1,2,2; part 0: not divided)";
 
 /// one place of a line: one panel, or parts side by side along the main axis
@@ -76,6 +78,11 @@ pub fn id(p: &Spec) -> &str {
 
 pub fn folded(p: &Spec) -> bool {
     p.get("fold") == Some(&Value::Bool(true))
+}
+
+/// a colour as GTK's CSS and VTE take it: #rgb, #rrggbb (with alpha), a name, rgb(...) / rgba(...)
+pub fn colour(word: &str) -> bool {
+    Regex::new(r"^(#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|[a-zA-Z]+|rgba?\([0-9., %]+\))$").unwrap().is_match(word)
 }
 
 fn ratio(p: &Spec) -> i64 {
@@ -500,6 +507,21 @@ impl Skin {
                 }
             }
             ("fold" | "unfold", _) => return how("fold [<panel> | <place> | all] | unfold [...]"),
+            ("color" | "colour", [at @ .., what, value]) if at.len() <= 3 && COLOURS.contains(what) => {
+                let i = match at {
+                    [] => self.place(here_s).map(|_| here_s.to_string()).ok_or("no panel here")?,
+                    _ => {
+                        let (c, o, p) = self.named(at)?;
+                        id(&self.columns[c][o].parts[p]).to_string()
+                    }
+                };
+                if *value != "none" && !colour(value) {
+                    return Err(format!("no colour {value} (#rrggbb, #rgb, a name such as orange, or none)"));
+                }
+                let p = self.panels_mut().find(|p| id(p) == i).unwrap();
+                if *value == "none" { p.shift_remove(*what) } else { p.insert(what.to_string(), json!(value)) };
+            }
+            ("color" | "colour", _) => return how("color [<panel> | <place>] frame | bar | text | back | glow <colour> | none"),
             ("name", [name]) => self.name = name.to_string(),
             _ => return Err(format!("no skin {} (skin {HELP})", words.join(" "))),
         }
@@ -838,6 +860,21 @@ mod tests {
         let r: Vec<i64> = s.columns[1].iter().map(|c| c.ratio).collect();
         // picture grew; shell2 stays at 2 to the open ones' 5
         assert!(r[0] * 3 > r[1] * 2 && (r[2] * 5 - 2 * (r[0] + r[1])).abs() <= 5, "{r:?}");
+    }
+
+    #[test]
+    fn colours() {
+        let mut s = skin();
+        run(&mut s, "color frame #ff8800", "shell").unwrap();
+        run(&mut s, "color 2 1 text orange", "shell").unwrap();
+        assert_eq!(s.get("shell").unwrap()["frame"], "#ff8800");
+        assert_eq!(s.get("picture").unwrap()["text"], "orange");
+        assert!(run(&mut s, "color shell frame red;x", "shell").is_err());
+        assert!(run(&mut s, "color shell paint red", "shell").is_err());
+        assert_eq!(Skin::new(&s.doc()).unwrap().get("shell").unwrap()["frame"], "#ff8800");
+        run(&mut s, "color shell frame none", "edit").unwrap();
+        assert!(s.get("shell").unwrap().get("frame").is_none());
+        assert!(colour("rgba(10, 20, 30, 0.5)") && colour("#abc") && !colour("#abcde") && !colour("red}"));
     }
 
     #[test]

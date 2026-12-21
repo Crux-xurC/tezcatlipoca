@@ -4,8 +4,8 @@ use crate::board::Board;
 use crate::dock::{self, Dock, LEAD};
 use crate::link::{Heard, Link};
 use crate::picture::Picture;
-use crate::skin::{HELP, Res, Skin, Spec, folded, id};
-use crate::term::{Place, Term, home, words};
+use crate::skin::{COLOURS, HELP, Res, Skin, Spec, folded, id};
+use crate::term::{self, Place, Term, home, words};
 use gtk::{gdk, glib, graphene, prelude::*};
 use regex_lite::Regex;
 use serde_json::{Map, Value, json};
@@ -132,12 +132,14 @@ pub struct Window {
     verbs: RefCell<Vec<String>>,
     /// Up and Down in the line: only the past lines that begin as the line began
     prefix: RefCell<String>,
+    /// the panels' own colours (skin color, the frame ... of a panel in the settings' panels), over the window's and style.css
+    colours: gtk::CssProvider,
 }
 
 /// the words after skin
-const SKIN_WORDS: [&str; 24] = [
+const SKIN_WORDS: [&str; 25] = [
     "primary", "secondary", "tertiary", "main", "sub", "tert", "axis", "equal", "zoom", "unzoom", "add", "del", "switch", "focus",
-    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line",
+    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line", "color",
 ];
 
 /// the longest beginning they all have
@@ -171,7 +173,7 @@ fn read_json(path: &Path) -> Res<Value> {
 
 /// what a panel is, without where and how large it is shown
 fn bare(spec: &Spec) -> Spec {
-    spec.iter().filter(|(k, _)| !["ratio", "fold", "doc"].contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+    spec.iter().filter(|(k, _)| !["ratio", "fold", "doc"].contains(&k.as_str()) && !COLOURS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
 /// a panel's kind in the settings' panels: its id, or its id without the number skin add gave it (shell3)
@@ -239,14 +241,24 @@ impl Window {
             session: format!("tzp-{}", std::process::id()),
             socket: start.socket.clone(),
             font: word("font")?.to_string(),
-            glow: word("glow")?.to_string(),
             env: child_env(&start.app_dir),
         };
         let always = word("line")? != "lead";
 
         let css = gtk::CssProvider::new();
         css.load_from_string(&format!("{CSS}{}", dock::CSS));
-        gtk::style_context_add_provider_for_display(&gdk::Display::default().ok_or("no display")?, &css, 600);
+        let display = gdk::Display::default().ok_or("no display")?;
+        gtk::style_context_add_provider_for_display(&display, &css, 600);
+        // yours over the window's: the whole look, in GTK's CSS (.panel, .here, .name, .folded, .said, .line, .bottom, .dock ...)
+        let style = glib::user_config_dir().join("tezcatlipoca/style.css");
+        if style.exists() {
+            let yours = gtk::CssProvider::new();
+            yours.connect_parsing_error(|_, section, e| eprintln!("style.css {}: {e}", section.to_str()));
+            yours.load_from_path(&style);
+            gtk::style_context_add_provider_for_display(&display, &yours, 650);
+        }
+        let colours = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(&display, &colours, 700);
         let win = gtk::ApplicationWindow::builder().application(app).title("tezcatlipoca").default_width(1400).default_height(900)
             .icon_name("tezcatlipoca").build(); // an icon of that name in your icon theme, if there is one
         let label = |class: &str| {
@@ -262,7 +274,7 @@ impl Window {
             win, board: Board::new(), said: label("said"), entry, over, splash: RefCell::default(),
             panels: RefCell::default(), boxes: RefCell::default(), here: RefCell::default(), was: RefCell::default(),
             lead, leading: Cell::new(false), past: RefCell::default(), composing: Cell::new(false), config,
-            dock: RefCell::default(), verbs: RefCell::default(), prefix: RefCell::default(),
+            dock: RefCell::default(), verbs: RefCell::default(), prefix: RefCell::default(), colours,
         });
         let first = Skin::new(&read_json(&w.skin_file(&start.skin)?)?)?;
         // one window only: the bus refuses a second, before anything starts in it
@@ -542,6 +554,9 @@ impl Window {
                 return Ok(Value::Null);
             }
             ["dock", ..] => return Err("skin dock on | off".into()),
+            ["color" | "colour", .., value] if *value != "none" && !COLOURS.contains(value) && gdk::RGBA::parse(*value).is_err() => {
+                return Err(format!("no colour {value} (#rrggbb, #rgb, a name such as orange, or none)"));
+            }
             ["read", name] => {
                 self.change(Skin::new(&read_json(&self.skin_file(name)?)?)?, force)?;
                 if self.here.borrow().is_none() && let Some(i) = self.first_open() {
@@ -602,6 +617,7 @@ impl Window {
 
     /// the window made as the skin says: the panels that stay go on, new ones start, the others end
     fn change(self: &Rc<Self>, skin: Skin, force: bool) -> Res<()> {
+        let looks = self.looks(&skin)?;
         let had: Vec<(String, Panel)> = self.panels.borrow().iter().map(|(i, p)| (i.clone(), p.clone())).collect();
         let stays = |i: &str, p: &Panel| skin.panels().any(|s| id(s) == i && bare(s) == bare(&p.spec()) && (folded(s) || !matches!(p, Panel::Later(..))));
         let gone: Vec<&(String, Panel)> = had.iter().filter(|(i, p)| !stays(i, p)).collect();
@@ -651,12 +667,61 @@ impl Window {
             }
             if *fold { b.add_css_class("folded") } else { b.remove_css_class("folded") }
         }
+        self.paint(&looks);
         if let Some(d) = self.dock.borrow().as_ref() {
             d.panels(&skin.places().into_iter().map(|(i, _, f)| (i, f)).collect::<Vec<_>>());
         }
         self.board.with(|s| *s = skin);
         self.board.queue_resize();
         Ok(())
+    }
+
+    /// each panel's colours (COLOURS): the skin's (skin color), else its kind's in the settings' panels, else the settings'
+    /// (glow); refused whole if one is not a colour
+    fn looks(&self, skin: &Skin) -> Res<Vec<(String, [Option<gdk::RGBA>; 5])>> {
+        let catalogue = self.config["panels"].as_object().unwrap();
+        let one = |i: String| {
+            let from = |s: Option<&Spec>, key: &str| s.and_then(|s| s.get(key)).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+            let pick = |key: &str| from(skin.get(&i), key).or_else(|| from(kind(catalogue, &i), key)).or_else(|| from((key == "glow").then_some(&self.config), key));
+            let mut out = [const { None }; 5];
+            for (n, key) in COLOURS.iter().enumerate() {
+                if let Some(v) = pick(key) {
+                    out[n] = Some(gdk::RGBA::parse(&v).map_err(|_| format!("{i}: {key}: no colour {v}"))?);
+                }
+            }
+            Ok((i, out))
+        };
+        skin.ids().into_iter().map(one).collect()
+    }
+
+    /// the frame, the name bar and the background by CSS, a terminal's letters by VTE
+    fn paint(&self, looks: &[(String, [Option<gdk::RGBA>; 5])]) {
+        let mut css = String::new();
+        for (i, [frame, bar, text, back, glow]) in looks {
+            let class = format!("c-{}", i.bytes().map(|b| format!("{b:02x}")).collect::<String>());
+            if let Some((b, _)) = self.boxes.borrow().get(i) {
+                b.add_css_class(&class);
+            }
+            if let Some(f) = frame {
+                let light = |c: f32| c + (1.0 - c) * 0.45;
+                let here = gdk::RGBA::new(light(f.red()), light(f.green()), light(f.blue()), f.alpha());
+                css += &format!(".panel.{class} {{ border-color: {f}; }} .panel.{class}.here {{ border-color: {here}; }}\n");
+            }
+            if let Some(c) = bar {
+                css += &format!(".panel.{class} > .name {{ background: {c}; }}\n");
+            }
+            if let Some(c) = back {
+                css += &format!(".panel.{class} {{ background: {c}; }}\n");
+            }
+            if let Some(c) = glow {
+                let faint = gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * 0.7);
+                css += &format!(".panel.{class} vte-terminal {{ background: none; filter: drop-shadow(0 0 2px {c}) drop-shadow(0 0 6px {faint}); }}\n");
+            }
+            if let Some(Panel::Term(t)) = self.panels.borrow().get(i) {
+                term::paint(&t.view, text.as_ref(), back.as_ref(), glow.is_some());
+            }
+        }
+        self.colours.load_from_string(&css);
     }
 
     fn make(self: &Rc<Self>, spec: Spec) -> Res<Panel> {
@@ -932,6 +997,8 @@ impl Window {
             ["skin" | "skin!", "axis"] => ["h", "v"].map(String::from).to_vec(),
             ["skin" | "skin!", "window"] => ["max", "full", "normal"].map(String::from).to_vec(),
             ["skin" | "skin!", "dock"] => ["on", "off"].map(String::from).to_vec(),
+            ["skin" | "skin!", "color" | "colour"] => [COLOURS.map(String::from).to_vec(), ids()].concat(),
+            ["skin" | "skin!", "color" | "colour", w] if !COLOURS.contains(w) => COLOURS.map(String::from).to_vec(),
             ["focus" | "send" | "read" | "selection" | "paste" | "spawn" | "row" | "close"] => ids(),
             ["table"] => ["tzp:panels", "tzp:verbs", "xipe:functions", "xipe:rows", "xipe:classes"].map(String::from).to_vec(),
             _ => vec![],

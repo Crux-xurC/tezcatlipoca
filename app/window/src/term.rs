@@ -15,8 +15,6 @@ pub struct Place {
     pub session: String,
     pub socket: String,
     pub font: String,
-    /// the colour around the letters, "": none
-    pub glow: String,
     pub env: Vec<(String, String)>,
 }
 
@@ -59,20 +57,16 @@ const SHINING: [&str; 16] = [
     "#6a6a80", "#ff8f75", "#8cf0ac", "#ffd060", "#8cc4ff", "#e2b4ff", "#8cf0ff", "#ffffff",
 ];
 
-/// White letters with a colour around them, as light spreads on a tube. VTE leaves its background out, so that the shadow is of what is
-/// written and not of the whole rectangle; the panel behind it is black (.dark).
-fn shine(view: &vte::Terminal, colour: &str) -> Res<()> {
-    let c = gdk::RGBA::parse(colour).map_err(|_| format!("glow: no colour {colour}"))?;
-    let faint = gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * 0.7);
-    let class = format!("glow-{}", colour.bytes().map(|b| format!("{b:02x}")).collect::<String>());
-    let css = gtk::CssProvider::new();
-    css.load_from_string(&format!(".{class} {{ background: none; filter: drop-shadow(0 0 2px {c}) drop-shadow(0 0 6px {faint}); }}"));
-    gtk::style_context_add_provider_for_display(&view.display(), &css, 600);
-    view.add_css_class(&class);
-    view.set_clear_background(false);
-    let palette = SHINING.map(|c| gdk::RGBA::parse(c).expect("a colour"));
-    view.set_colors(Some(&gdk::RGBA::WHITE), None, &palette.each_ref());
-    Ok(())
+/// a panel's colours, each parsed: its letters, its background, the glow around the letters (white then, on the panel's own
+/// background: VTE leaves its background out, so that the shadow is of what is written and not of the whole rectangle)
+pub fn paint(view: &vte::Terminal, text: Option<&gdk::RGBA>, back: Option<&gdk::RGBA>, glow: bool) {
+    view.set_clear_background(!glow);
+    if glow {
+        let palette = SHINING.map(|c| gdk::RGBA::parse(c).expect("a colour"));
+        view.set_colors(Some(text.unwrap_or(&gdk::RGBA::WHITE)), None, &palette.each_ref());
+    } else {
+        view.set_colors(text, back, &[]);
+    }
 }
 
 impl Term {
@@ -80,10 +74,6 @@ impl Term {
         let view = vte::Terminal::builder().hexpand(true).vexpand(true).scrollback_lines(10000).build();
         let font = spec.get("font").and_then(Value::as_str).unwrap_or(&place.font);
         view.set_font(Some(&pango::FontDescription::from_string(font)));
-        let glow = spec.get("glow").and_then(Value::as_str).unwrap_or(&place.glow);
-        if !glow.is_empty() {
-            shine(&view, glow)?;
-        }
         let t = Term { view, spec, pid: Cell::new(0), given: Cell::new(false), started: RefCell::default() };
         match words(t.spec.get("cmd")) {
             Some(cmd) if cmd.is_empty() => t.view.feed(b"(empty: a table or a command the bus spawns is shown here)\r\n"),

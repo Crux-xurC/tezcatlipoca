@@ -17,7 +17,8 @@ check() { local n=0; until eval "$2" >/dev/null 2>&1; do n=$((n+1)); if [ $n -gt
 end() { tzp bus stop; tzp emacs stop; [ -n "$XP" ] && kill $XP 2>/dev/null; kill $W $T $X 2>/dev/null; wait; [ -n "$KEEP" ] && echo "kept: $S" || rm -rf "$S"; }
 trap end EXIT
 Xvfb -displayfd 3 -screen 0 1400x900x24 3>"$S/display" 2>/dev/null & X=$!
-mkdir "$S/cfg/tezcatlipoca"; echo '{"panels": {"lit": {"glow": "#00ff00"}, "badlit": {"glow": "no-colour"}}}' >"$S/cfg/tezcatlipoca/config.json"
+mkdir "$S/cfg/tezcatlipoca"; echo '{"panels": {"lit": {"glow": "#00ff00"}, "badlit": {"glow": "no-colour"}, "framed": {"frame": "#0000ff"}}}' >"$S/cfg/tezcatlipoca/config.json"
+echo '.said { background: #ff00ff; }' >"$S/cfg/tezcatlipoca/style.css"
 git init -q "$S/repo"; cd "$S/repo" || exit 1; git config user.name t; git config user.email t@example.invalid
 echo one >"a b.txt"; echo one >c.txt; git add .; git commit -qm first; echo two >>"a b.txt"; echo two >>c.txt; echo n >new.txt
 tzp emacs start >"$S/emacs.log" 2>&1 & E=$!
@@ -80,6 +81,16 @@ green() { tzp shot "$S/lit.png" >/dev/null && magick "$S/lit.png" -fuzz 12% -fil
 dark=$(green); tzp skin add 2 lit >/dev/null; tzp send lit 'echo WWWWWWWWWWWWWWWWWWWWWWWW'
 check "a colour around the letters" '[ $(green) -gt $((dark + 50)) ]'; tzp skin! del lit >/dev/null
 check "no such colour is said, nothing changes" 'tzp skin add 2 badlit 2>&1 | grep -q "no colour no-colour" && ! tzp panels | grep -q badlit'
+# colours: a panel's own (skin color), a kind's in the settings, yours in style.css
+many() { tzp shot "$S/c.png" >/dev/null && magick "$S/c.png" -fuzz 8% -fill white -opaque "$1" -fill black +opaque white -format '%[fx:int(mean*w*h)]' info:; }
+check "style.css over the window's" '[ $(many "#ff00ff") -gt 5000 ]'
+tzp focus shell; orange=$(many "#ff8800"); tzp skin color edit frame "#ff8800" >/dev/null; check "skin color: a frame" '[ $(many "#ff8800") -gt $((orange + 1000)) ]'
+check "and it stays in the skin" 'tzp skin save colours >/dev/null && grep -q "\"frame\": \"#ff8800\"" $S/state/tezcatlipoca/skins/colours.json'
+tzp skin color edit frame none >/dev/null; check "none: the window's again" '[ $(many "#ff8800") -lt $((orange + 50)) ]'
+check "no such colour is refused" 'tzp skin color edit frame nocolour 2>&1 | grep -q "no colour nocolour"'
+was_shell=$(pid shell); tzp skin color shell text "#ff2020" >/dev/null; tzp send shell 'echo WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW'
+check "a terminal's letters, and what runs in it goes on" '[ $(many "#ff2020") -gt 300 ] && [ "$(pid shell)" = "$was_shell" ]'; tzp skin color shell text none >/dev/null
+tzp skin add 2 framed >/dev/null; check "a kind's frame in the settings" '[ $(many "#0000ff") -gt 1000 ]'; tzp skin! del framed >/dev/null
 tzp skin add 2 shell >/dev/null; check "skin add" 'tzp read shell2 | grep -q "\$"'
 tzp skin switch hor 1 2 >/dev/null; check "what runs goes on through it all" '[ "$(pid shell)" = '"$was"' ] && tzp read shell | grep -q FAIL'
 tzp send shell2 "sleep 600"; check "a busy panel is not closed" 'tzp skin del shell2 2>&1 | grep -q "something runs"'
