@@ -3,8 +3,10 @@
 
   # The same nixpkgs as tezcatl's
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/6201e203d09599479a3b3450ed24fa81537ebc4e";
+  # the window's crates built once (cargoArtifacts) and kept: a change of the window compiles the window only
+  inputs.crane.url = "github:ipetkov/crane";
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, crane }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
@@ -19,16 +21,29 @@
       windowLibs = [ pkgs.gtk4 pkgs.vte-gtk4 pkgs.cairo pkgs.pango pkgs.libxml2 pkgs.freetype pkgs.harfbuzz pkgs.librsvg ];
       inputMethod = "${pkgs.fcitx5-gtk}/lib/gtk-4.0";
 
-      window = pkgs.rustPlatform.buildRustPackage {
+      craneLib = crane.mkLib pkgs;
+      cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = ./app/window/Cargo.lock; };
+      windowArgs = {
         pname = "tzp-window";
         version = lib.trim (builtins.readFile ./VERSION);
+        strictDeps = true;
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = windowLibs;
+        inherit cargoVendorDir;
+      };
+      # the crates the window uses, compiled: made again only when Cargo.toml or Cargo.lock change
+      windowDeps = craneLib.buildDepsOnly (windowArgs // {
+        src = lib.fileset.toSource { root = ./app/window; fileset = lib.fileset.unions [ ./app/window/Cargo.toml ./app/window/Cargo.lock ]; };
+      });
+      window = craneLib.buildPackage (windowArgs // {
         # layouts and scenes: its tests read them
         src = lib.fileset.toSource { root = ./app; fileset = lib.fileset.unions [ ./app/window ./app/layouts ./app/scenes ]; };
         sourceRoot = "source/window";
-        cargoLock.lockFile = ./app/window/Cargo.lock;
-        nativeBuildInputs = [ pkgs.pkg-config ];
-        buildInputs = windowLibs;
-      };
+        cargoToml = ./app/window/Cargo.toml;
+        cargoLock = ./app/window/Cargo.lock;
+        cargoArtifacts = windowDeps;
+        doCheck = false;        # its tests: checks.window (nix flake check), not each install
+      });
 
       tezcatlipoca = pkgs.stdenv.mkDerivation {
         pname = "tezcatlipoca";
@@ -40,7 +55,7 @@
         buildPhase = "mkdir -p bus/ebin && ELIXIR_ERL_OPTIONS=+fnu HOME=$TMPDIR ${elixir}/bin/elixirc -o bus/ebin bus/lib/*.ex";
         dontWrapGApps = true;
         postPatch = "patchShebangs tools";      # the tests run it as it is run
-        doCheck = true;
+        doCheck = false;        # the tests: checks.default (nix flake check), not each install
         nativeCheckInputs = [ pkgs.kakoune elixir ];
         checkPhase = "python3 test/test_core.py && python3 test/test_juncture.py && python3 test/test_killring.py && ELIXIR_ERL_OPTIONS=+fnu elixir bus/test/bus_test.exs";
         installPhase = ''
@@ -71,7 +86,10 @@
     in
     {
       packages.${system} = { default = tezcatlipoca; inherit e2e; };
-      checks.${system}.default = tezcatlipoca;
+      checks.${system} = {
+        default = tezcatlipoca.overrideAttrs { doCheck = true; };
+        window = window.overrideAttrs { doCheck = true; };
+      };
 
       # app/bin/tzp from the files here (the window: cargo build --release in app/window)
       devShells.${system}.default = pkgs.mkShell {
