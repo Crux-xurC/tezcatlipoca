@@ -21,6 +21,9 @@ tzp window --skin all              # every panel there is, folded but a few
 - **Your own programs**: `tzp launch CMD ...` puts one in a panel of its own; a kind of panel in your settings makes it one of
   `skin add`. `skin hide` takes a panel out of the window while it runs on, `halt` ends what runs in one.
 - **Colours**: `skin color <panel> frame|bar|text|back|glow <colour>`, a kind's in the settings, the whole look in `style.css`.
+- **A grid under the letters**: `tzp grid make W H PATH` (a cell's two numbers), `skin under PATH`: a terminal as a canvas of cells.
+- **Tools**: a program of any language, declared in a file, whose verbs become the bus's (kept running, run once, or a WebSocket
+  server); they compute, the bus carries. The bus takes a WebSocket too (127.0.0.1, with a token).
 
 The window, its keys, the bus, the settings and the tests: [`app/README.md`](app/README.md).
 

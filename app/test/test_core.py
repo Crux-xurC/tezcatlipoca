@@ -1,6 +1,6 @@
 import json, os, socket, sys, threading, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from tzp import bus, xipe
+from tzp import bus, grid, xipe
 
 
 class FakeXipe:
@@ -79,6 +79,26 @@ class XipeTest(unittest.TestCase):
         self.assertEqual(xipe.raw(X(), "roster", {}), [{"key": "a", "value": 1}])
         for m in ("record/discard", "nope"):
             with self.assertRaises(bus.BusError): xipe.raw(X(), m, {})
+
+
+class GridTest(unittest.TestCase):
+    def test_make_size_del(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a", "g.svg")
+            self.assertEqual(grid.make("8", "16.5", p, "both")["w"], 8)
+            self.assertEqual(grid.size(p), {"w": 8, "h": 16.5, "path": p})
+            grid.make(9, 18, p)                                    # a grid is made again
+            self.assertEqual(grid.size(p)["w"], 9)
+            other = os.path.join(d, "x.svg")
+            open(other, "w").write("<svg/>")
+            for bad in (lambda: grid.make(8, 16, other), lambda: grid.delete(other), lambda: grid.make(0, 16, p),
+                        lambda: grid.make(8, 16, p, "stripes"), lambda: grid.make(8, 16, d), lambda: grid.make(8, 16, p, colour="red;")):
+                with self.assertRaises(bus.BusError): bad()
+            self.assertTrue(os.path.exists(other))
+            grid.delete(p)
+            self.assertFalse(os.path.exists(p))
+            with self.assertRaises(bus.BusError): grid.main(["make", "8", p], None)
 
 
 if __name__ == "__main__":

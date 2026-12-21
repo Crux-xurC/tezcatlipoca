@@ -28,7 +28,8 @@ pub const COLOURS: [&str; 5] = ["frame", "bar", "text", "back", "glow"];
 pub const HELP: &str = "primary (main) 1,2 | secondary (sub) 1,2 [line] | tertiary (tert) 1,2 [line order] | axis h/v | \
 equal [-m/-s/-t] | zoom [-m/-s/-t] [n] | unzoom | add [line [order [part]]] <panel> | add line [n] | del <panel> / <place> | \
 del line [n] | move <panel> <place> | hide [<panel> / <place>] | show <panel> [<place>] | switch ver a b [line] | switch hor a b | switch ter a b [line order] | focus <panel> / <place> / x / x - / y / y - | \
-fold [<panel> / all] | unfold [<panel> / all] | color [<panel> / <place>] frame/bar/text/back/glow <colour>/none | name <name> | save [name] | read <name> | list | window WxH/max/full/normal  \
+fold [<panel> / all] | unfold [<panel> / all] | color [<panel> / <place>] frame/bar/text/back/glow <colour>/none | \
+under [<panel> / <place>] <picture>/none | name <name> | save [name] | read <name> | list | window WxH/max/full/normal  \
 (a place: line order [part], or 1,2,2; part 0: not divided)";
 
 /// one place of a line: one panel, or parts side by side along the main axis
@@ -569,6 +570,26 @@ impl Skin {
                 if *value == "none" { p.shift_remove(*what) } else { p.insert(what.to_string(), json!(value)) };
             }
             ("color" | "colour", _) => return how("color [<panel> | <place>] frame | bar | text | back | glow <colour> | none"),
+            ("under", [at @ .., value]) if at.len() <= 3 => {
+                let i = match at {
+                    [] => self.place(here_s).map(|_| here_s.to_string()).ok_or("no panel here")?,
+                    _ => {
+                        let (c, o, p) = self.named(at)?;
+                        id(&self.columns[c][o].parts[p]).to_string()
+                    }
+                };
+                if *value != "none" {
+                    if !(value.starts_with('/') || value.starts_with('~')) {
+                        return Err(format!("{value}: a whole path (/... or ~/...; tzp grid make ... -k keeps one in the kill ring)"));
+                    }
+                    if !std::path::Path::new(&crate::term::home(value)).is_file() {
+                        return Err(format!("no picture {value} (tzp grid make W H PATH makes a grid)"));
+                    }
+                }
+                let p = self.panels_mut().find(|p| id(p) == i).unwrap();
+                if *value == "none" { p.shift_remove("under") } else { p.insert("under".into(), json!(value)) };
+            }
+            ("under", _) => return how("under [<panel> | <place>] <picture> | none"),
             ("name", [name]) => self.name = name.to_string(),
             _ => return Err(format!("no skin {} (skin {HELP})", words.join(" "))),
         }
@@ -971,6 +992,24 @@ mod tests {
         run(&mut s, "color shell frame none", "edit").unwrap();
         assert!(s.get("shell").unwrap().get("frame").is_none());
         assert!(colour("rgba(10, 20, 30, 0.5)") && colour("#abc") && !colour("#abcde") && !colour("red}"));
+    }
+
+    #[test]
+    fn under() {
+        let mut s = skin();
+        let pic = std::env::temp_dir().join(format!("tzp-under-{}.svg", std::process::id()));
+        std::fs::write(&pic, "<svg/>").unwrap();
+        let pic = pic.display().to_string();
+        run(&mut s, &format!("under {pic}"), "shell").unwrap();
+        run(&mut s, &format!("under 2 1 {pic}"), "shell").unwrap();
+        assert_eq!(s.get("shell").unwrap()["under"], pic.as_str());
+        assert_eq!(s.get("picture").unwrap()["under"], pic.as_str());
+        assert!(run(&mut s, "under shell grid.svg", "shell").unwrap_err().contains("a whole path"));
+        assert!(run(&mut s, "under shell /no/such.svg", "shell").unwrap_err().contains("no picture"));
+        assert_eq!(Skin::new(&s.doc()).unwrap().get("shell").unwrap()["under"], pic.as_str());
+        run(&mut s, "under shell none", "edit").unwrap();
+        assert!(s.get("shell").unwrap().get("under").is_none());
+        std::fs::remove_file(&pic).unwrap();
     }
 
     #[test]

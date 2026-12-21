@@ -90,6 +90,19 @@ tzp skin color edit frame none >/dev/null; check "none: the window's again" '[ $
 check "no such colour is refused" 'tzp skin color edit frame nocolour 2>&1 | grep -q "no colour nocolour"'
 was_shell=$(pid shell); tzp skin color shell text "#ff2020" >/dev/null; tzp send shell 'echo WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW'
 check "a terminal's letters, and what runs in it goes on" '[ $(many "#ff2020") -gt 300 ] && [ "$(pid shell)" = "$was_shell" ]'; tzp skin color shell text none >/dev/null
+# a grid under a terminal's letters (tzp grid, skin under): the letters' cell, the grid's cells as many as the letters'
+cell=$(tzp panels | python3 -c 'import json,sys; print(*json.load(sys.stdin)["shell"]["cell"])')
+check "a terminal says its letter's cell" '[ -n "$cell" ] && [ "${cell% *}" -gt 3 ]'
+mkdir -p "$S/grid"; cyan=$(many "#00ffff"); TZP_PANEL=shell tzp grid make "$S/grid/g.svg" --style lines --colour "#00ffff" -k >/dev/null 2>&1
+check "tzp grid make: a terminal's cell, kept with -k" 'tzp grid size "$S/grid/g.svg" | grep -q "\"w\": ${cell% *}," && [ "$(killring get 1)" = "$S/grid/g.svg" ] || [ "$(killring get 2)" = "$S/grid/g.svg" ]'
+was_shell=$(pid shell); tzp skin under shell "$S/grid/g.svg" >/dev/null
+check "skin under: the grid under the letters, what runs goes on" '[ $(many "#00ffff") -gt $((cyan + 2000)) ] && [ "$(pid shell)" = "$was_shell" ]'
+[ -n "$SHOT" ] && { tzp send shell 'echo "|ab|cd|  12345 漢字"'; sleep 0.5; tzp shot "$SHOT-grid.png" >/dev/null; }
+check "only a whole path, and a picture there" 'tzp skin under shell g.svg 2>&1 | grep -q "whole path" && tzp skin under shell /no/g.svg 2>&1 | grep -q "no picture"'
+echo '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#00ffff"/></svg>' > "$S/grid/one.svg"
+tzp skin under shell "$S/grid/one.svg" >/dev/null; check "a picture not a grid: once, in the corner" 'n=$(many "#00ffff"); [ $n -gt $((cyan + 500)) ] && [ $n -lt $((cyan + 2400)) ]'
+tzp skin under shell "$S/grid/g.svg" >/dev/null; tzp grid del "$S/grid/g.svg" >/dev/null
+check "tzp grid del: only a grid, and the panel as it was" 'tzp grid del "$S/grid/one.svg" 2>&1 | grep -q "not a grid" && tzp skin under shell none >/dev/null && [ $(many "#00ffff") -lt $((cyan + 50)) ] && [ ! -e "$S/grid/g.svg" ]'
 tzp skin add 2 framed >/dev/null; check "a kind's frame in the settings" '[ $(many "#0000ff") -gt 1000 ]'; tzp skin! del framed >/dev/null
 tzp skin add 2 shell >/dev/null; check "skin add" 'tzp read shell2 | grep -q "\$"'
 tzp skin switch hor 1 2 >/dev/null; check "what runs goes on through it all" '[ "$(pid shell)" = '"$was"' ] && tzp read shell | grep -q FAIL'

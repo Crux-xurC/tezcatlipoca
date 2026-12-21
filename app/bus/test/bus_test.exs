@@ -39,6 +39,16 @@ defmodule Fake do
   end
 end
 
+defmodule FakeToolServer do
+  @moduledoc "a tool that is a WebSocket server (cowboy): {id, verb, params} -> {id, ok, value}"
+  def init(req, s), do: {:cowboy_websocket, req, s}
+  def websocket_handle({:text, t}, s) do
+    m = JSON.decode!(t)
+    {[{:text, JSON.encode!(%{id: m["id"], ok: true, value: %{"verb" => m["verb"], "twice" => m["params"]["n"] * 2}})}], s}
+  end
+  def websocket_handle(_, s), do: {[], s}
+end
+
 defmodule BusTest do
   use ExUnit.Case
   alias TzpBus.{Book, Error, Intents, Lines}
@@ -107,6 +117,93 @@ defmodule BusTest do
     for bad <- ["a 'b", "a \"b", "a\\"], do: assert_raise(Error, fn -> Lines.split(bad) end)
     assert_raise Error, ~r/what is/, fn -> Lines.parse("focus a b") end
     assert Lines.typed("echo a;;b;e") == "echo a;b\r"
+  end
+
+  test "tools: resident, oneshot and server, their verbs the bus's", %{dir: dir} do
+    tools = Path.join(dir, "tools")
+    File.mkdir_p!(tools)
+    System.put_env("TZP_TOOLS", tools)
+    tool = Path.join(dir, "half.py")
+    # a tool in a few lines: resident (a line in, a line out) and --once; it dies when asked to
+    File.write!(tool, """
+    import json, os, sys
+    def half(p):
+        return {"half": p["n"] / 2, "kind": type(p["n"]).__name__, "pid": os.getpid()}
+    if sys.argv[1:2] == ["--once"]:
+        print(json.dumps(half(json.loads(sys.argv[3])))); sys.exit(0)
+    for line in sys.stdin:
+        m = json.loads(line)
+        if m["verb"] == "half.die": os._exit(3)
+        if m["verb"] == "half.bad": print(json.dumps({"id": m["id"], "ok": False, "error": "it is bad"}), flush=True); continue
+        print("a stray line", flush=True)
+        print(json.dumps({"id": m["id"], "ok": True, "value": half(m["params"])}), flush=True)
+    """)
+    decl = fn name, mode, verbs, more -> File.write!(Path.join(tools, name <> ".json"), JSON.encode!(Map.merge(%{tool: name, mode: mode, verbs: verbs}, more))) end
+    n = [%{name: "n", type: "number", required: true}]
+    decl.("half", "resident", [%{id: "half.of", doc: "half", params: n}, %{id: "half.die"}, %{id: "half.bad"}], %{cmd: ["python3", tool]})
+    decl.("once", "oneshot", [%{id: "once.half", params: n}], %{cmd: ["python3", tool]})
+    File.write!(Path.join(tools, "broken.json"), "{")
+
+    assert %{"half" => %{"half" => 5.0, "kind" => "int", "pid" => pid}} = %{"half" => TzpBus.Verbs.line("half.of n=10", "/")}
+    assert %{"half" => 1.25, "pid" => ^pid} = TzpBus.Verbs.call("half.of", %{"n" => 2.5}, nil)       # the same program, kept
+    assert_raise Error, ~r/n is needed/, fn -> TzpBus.Verbs.call("half.of", %{}, nil) end
+    assert_raise Error, ~r/n: a number/, fn -> TzpBus.Verbs.line("half.of n=x", "/") end
+    assert_raise Error, ~r/half: it is bad/, fn -> TzpBus.Verbs.call("half.bad", %{}, nil) end
+    assert_raise Error, ~r/half: it ended \(3\)/, fn -> TzpBus.Verbs.call("half.die", %{}, nil) end
+    assert %{"pid" => other} = TzpBus.Verbs.call("half.of", %{"n" => 1}, nil)                       # started again
+    assert other != pid
+    assert %{"half" => 3.0} = TzpBus.Verbs.line("once.half n=6", "/")
+    decl.("where", "oneshot", [%{id: "where.is", params: [%{name: "n", type: "path"}]}], %{cmd: ["python3", "-c", "import sys, json; print(json.dumps({'half': sys.argv[3]}))"]})
+    assert TzpBus.Verbs.line("where.is n=a/b.svg", "/tmp/x") == %{"half" => ~s({"n":"/tmp/x/a/b.svg"})}
+    assert TzpBus.Verbs.call("verbs", %{}, nil)["half.of"] =~ "(tool half)"
+    said = TzpBus.Verbs.call("tools", %{}, nil)
+    assert said.tools["half"].running and not said.tools["once"].running
+    assert [%{file: f}] = said.unread
+    assert f =~ "broken.json"
+
+    if Code.ensure_loaded?(:cowboy) do
+      {:ok, _} = Application.ensure_all_started(:cowboy)
+      {:ok, _} = :cowboy.start_clear(:fake_tool, %{socket_opts: [ip: {127, 0, 0, 1}, port: 0]}, %{env: %{dispatch: :cowboy_router.compile([{:_, [{"/t", FakeToolServer, %{}}]}])}})
+      decl.("far", "server", [%{id: "far.twice", params: n}], %{url: "ws://127.0.0.1:#{:ranch.get_port(:fake_tool)}/t"})
+      assert TzpBus.Verbs.line("far.twice n=21", "/") == %{"verb" => "far.twice", "twice" => 42}
+      decl.("gone", "server", [%{id: "gone.x"}], %{url: "ws://127.0.0.1:1/"})
+      assert_raise Error, ~r/gone: ws:/, fn -> TzpBus.Verbs.call("gone.x", %{}, nil) end
+    end
+  after
+    System.delete_env("TZP_TOOLS")
+  end
+
+  test "the WebSocket: the bus's verbs and topics, with its token only", %{dir: dir} do
+    if Code.ensure_loaded?(:cowboy) and Code.ensure_loaded?(:gun) do
+      token = TzpBus.Ws.token(dir)
+      assert File.stat!(Path.join(dir, "ws.token")).mode |> Bitwise.band(0o777) == 0o600
+      {:ok, port} = TzpBus.Ws.start_at(0, token)
+      {:ok, _} = Application.ensure_all_started(:gun)
+      dial = fn q ->
+        {:ok, g} = :gun.open(~c"127.0.0.1", port, %{protocols: [:http], retry: 0})
+        {:ok, _} = :gun.await_up(g, 2000)
+        s = :gun.ws_upgrade(g, "/?" <> q)
+        receive do
+          {:gun_upgrade, ^g, ^s, ["websocket"], _} -> {g, s}
+          {:gun_response, ^g, ^s, _, status, _} -> status
+        after 2000 -> :none
+        end
+      end
+      assert dial.("token=nope") == 403
+      assert dial.("") == 403
+      {g, s} = dial.("token=" <> token)
+      ask = fn m ->
+        :gun.ws_send(g, s, {:text, JSON.encode!(m)})
+        receive do: ({:gun_ws, ^g, ^s, {:text, t}} -> JSON.decode!(t)), after: (2000 -> :none)
+      end
+      assert %{"id" => 7, "ok" => true, "result" => %{"subscribe" => _}} = ask.(%{id: 7, verb: "verbs", args: %{}})
+      assert %{"ok" => false} = ask.(%{id: 8, verb: "no-such", args: %{}})
+      assert %{"ok" => true} = ask.(%{id: 9, verb: "subscribe", args: %{topics: ["t/ws"]}})
+      TzpBus.Hub.publish("t/ws", %{"a" => 1})
+      assert_receive {:gun_ws, ^g, ^s, {:text, t}}, 2000
+      assert %{"topic" => "t/ws", "data" => %{"a" => 1}} = JSON.decode!(t)
+      :gun.close(g)
+    end
   end
 
   test "-k: paths kept behind the text copied, in the order kept", %{dir: dir} do

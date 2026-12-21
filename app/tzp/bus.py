@@ -58,7 +58,7 @@ def start(path):
     os.makedirs(state, exist_ok=True)
     log = os.path.join(state, "bus.log")
     with open(log, "wb") as out:
-        p = subprocess.Popen([os.path.join(APP, "bin/tzp-bus")], env=dict(child_env(), TZP_SOCKET=path, TZP_APP=APP), cwd="/",
+        p = subprocess.Popen([os.path.join(APP, "bin/tzp-bus")], env=dict(child_env(), TZP_SOCKET=path, TZP_APP=APP, TZP_ERL_LIBS=os.environ.get("TZP_ERL_LIBS", "")), cwd="/",
                              stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
     till = time.monotonic() + 30
     while time.monotonic() < till:

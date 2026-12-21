@@ -16,6 +16,9 @@
       emacs = (pkgs.emacsPackagesFor pkgs.emacs).emacsWithPackages (e: [ e.magit ]);
       # the bus (app/bus): the Elixir tezcatl, Xipe Totec and Citlalpol run on; named, not put on a panel's PATH
       elixir = pkgs.beam.packages.erlang_27.elixir;
+      # the bus's WebSocket: cowboy (its server), gun (to the tools that are servers)
+      hex = import ./nix/relay-packages.nix { inherit pkgs; beamPackages = pkgs.beam.packages.erlang_27; };
+      erlLibs = lib.concatMapStringsSep ":" (d: "${d}/lib/erlang/lib") [ hex.cowlib hex.ranch hex.cowboy hex.gun ];
       tools = lib.makeBinPath [ pkgs.kakoune pkgs.visidata ];
       # what the window (app/window, Rust) links to; librsvg itself is a crate of it
       windowLibs = [ pkgs.gtk4 pkgs.vte-gtk4 pkgs.cairo pkgs.pango pkgs.libxml2 pkgs.freetype pkgs.harfbuzz pkgs.librsvg ];
@@ -52,12 +55,12 @@
         nativeBuildInputs = [ pkgs.wrapGAppsHook4 pkgs.makeShellWrapper ];
         buildInputs = [ pkgs.gtk4 pkgs.librsvg python ];
         # compiled here, so that the bus starts at once
-        buildPhase = "mkdir -p bus/ebin && ELIXIR_ERL_OPTIONS=+fnu HOME=$TMPDIR ${elixir}/bin/elixirc -o bus/ebin bus/lib/*.ex";
+        buildPhase = "mkdir -p bus/ebin && ERL_LIBS=${erlLibs} ELIXIR_ERL_OPTIONS=+fnu HOME=$TMPDIR ${elixir}/bin/elixirc -o bus/ebin bus/lib/*.ex";
         dontWrapGApps = true;
         postPatch = "patchShebangs tools";      # the tests run it as it is run
         doCheck = false;        # the tests: checks.default (nix flake check), not each install
         nativeCheckInputs = [ pkgs.kakoune elixir ];
-        checkPhase = "python3 test/test_core.py && python3 test/test_juncture.py && python3 test/test_killring.py && ELIXIR_ERL_OPTIONS=+fnu elixir bus/test/bus_test.exs";
+        checkPhase = "python3 test/test_core.py && python3 test/test_juncture.py && python3 test/test_killring.py && ERL_LIBS=${erlLibs} ELIXIR_ERL_OPTIONS=+fnu elixir bus/test/bus_test.exs";
         installPhase = ''
           mkdir -p $out/share/tezcatlipoca $out/bin
           cp -r bin bus emacs layouts scenes tools tzp visidata $out/share/tezcatlipoca/
@@ -71,6 +74,7 @@
             "''${gappsWrapperArgs[@]}" \
             --prefix GTK_PATH : ${inputMethod} \
             --suffix PATH : ${tools} --set TZP_PATH ${tools} \
+            --set TZP_ERL_LIBS ${erlLibs} \
             --set TZP_BIN $out/bin --set TZP_PYTHON ${python}/bin/python3 --set TZP_ELIXIR ${elixir}/bin/elixir \
             --set TZP_WINDOW ${window}/bin/tzp-window \
             --set-default TZP_EMACS_BIN ${emacs}/bin
@@ -97,6 +101,7 @@
         buildInputs = windowLibs ++ [ python ];
         packages = [ pkgs.cargo pkgs.rustc pkgs.clippy elixir pkgs.kakoune pkgs.visidata pkgs.xorg-server pkgs.xdotool pkgs.imagemagick ];
         shellHook = ''
+          export TZP_ERL_LIBS="${erlLibs}"
           export GTK_PATH="${inputMethod}''${GTK_PATH:+:$GTK_PATH}" TZP_EMACS_BIN="''${TZP_EMACS_BIN:-${emacs}/bin}"
         '';
       };

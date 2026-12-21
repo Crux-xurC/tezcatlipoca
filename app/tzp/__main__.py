@@ -33,7 +33,11 @@ tzp keep PATH                            PATH kept in the kill ring, second: beh
 tzp tail NAME PATH [--key FIELD]         a JSON-lines file (or the newest of a directory) as events record:NAME/<FIELD's value>
 tzp listen TOPIC ...                     what the bus tells, a line each
 tzp VERB ...                             any verb of the bus and the window (tzp verbs)
--k (launch, work, witness, and any line whose answer names a path: shot, skin save): that path kept as tzp keep keeps it"""
+tzp grid make [W H] PATH [--style dots|lines|both] [--colour C]   a grid of cells W × H pixels to lay under a terminal
+                                         (skin under); no W H: this terminal's letter's cell
+tzp grid size PATH | del PATH            a grid's two numbers / a grid gone (only a grid)
+tzp tools                                your tools ($XDG_CONFIG_HOME/tezcatlipoca/tools/*.json): their verbs are the bus's
+-k (launch, work, witness, grid, and any line whose answer names a path: shot, skin save): that path kept as tzp keep keeps it"""
 
 
 def show(v):
@@ -87,7 +91,9 @@ def the_bus(what):
         r.file.read()                # until it is gone
         return
     b = r.ask("bus")
-    show("running, pid %d%s%s" % (b["pid"], ", a window" if b["window"] else ", no window", ", a book runs" if b["running"] else ""))
+    ws = b.get("ws") or {}
+    show("running, pid %d%s%s%s" % (b["pid"], ", a window" if b["window"] else ", no window", ", a book runs" if b["running"] else "",
+                                    ", WebSocket at ws://127.0.0.1:%d/" % ws["port"] if "port" in ws else ""))
 
 
 def window(skin, cwd):
@@ -204,7 +210,7 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         return print(HELP)
     cmd, rest = argv[0], argv[1:]
-    keep = "-k" in rest and cmd in ("launch", "work", "witness")
+    keep = "-k" in rest and cmd in ("launch", "work", "witness", "grid")
     if keep:
         rest.remove("-k")
     if cmd == "window":
@@ -236,6 +242,12 @@ def main(argv):
         said = lay_out(rest[0], rest[1] if len(rest) > 1 else "new")
         if keep:
             kept(locate(rest[0]).get("path") or "")
+        return show(said)
+    if cmd == "grid":
+        from . import grid
+        said, path = grid.main(rest, Remote)
+        if keep and path:
+            kept(path)
         return show(said)
     if cmd == "float":
         if sys.stdin.isatty() or len(rest) > 1:

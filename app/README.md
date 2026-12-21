@@ -28,6 +28,37 @@ started with: after changing `TEZCATL_HOME` or the like, `tzp bus stop`. A windo
 The window is one of its clients, which takes on the verbs only a window can do (`provide`), so it can be written in any language:
 `bus/lib/tzp_bus.ex` says the messages.
 
+**A WebSocket**, for what cannot open a Unix socket (a page, a program of another kind): `"ws_port": 8765` in
+`~/.config/tezcatlipoca/config.json`, then `tzp bus stop`. It listens on 127.0.0.1 only, and takes only the token the bus writes
+beside its socket, for you alone (`$XDG_RUNTIME_DIR/tezcatlipoca/ws.token`, a new one each time the bus starts):
+`ws://127.0.0.1:8765/?token=...`. A frame is a message of the socket's, `{"id", "verb", "args"}` → `{"id", "ok", "result"|"error"}`;
+after `subscribe`, `{"topic", "data"}`. `tzp bus status` says its port.
+
+## Tools: programs that compute, for the bus
+
+A tool is a program, of any language, whose verbs become the bus's: asked with a line, `tzp`, the socket or the WebSocket, and said
+by `tzp verbs`. It only computes: a request in, an answer out, nothing drawn; where the answer goes is up to who asked. Each is a
+file in `~/.config/tezcatlipoca/tools/` (read at each verb: no restart):
+
+```json
+{ "tool": "cell", "doc": "the cells of a grid", "mode": "resident", "cmd": ["~/bin/cell"],
+  "verbs": [ { "id": "cell.of", "doc": "x, y, w, h: the cell the point is in",
+               "params": [ {"name": "x", "type": "number", "required": true}, ... ] } ] }
+```
+
+- `mode`: `resident`, started at its first verb and kept (ended after ten minutes unasked, started again if it ends): a request a
+  line on its stdin, `{"id", "verb", "params"}`, its answer a line on its stdout, `{"id", "ok": true, "value"}` or
+  `{"id", "ok": false, "error"}`. `oneshot`, run for each verb: `CMD --once VERB PARAMS-JSON`, the answer's JSON on stdout.
+  `server`, a WebSocket the tool listens on (`"url": "ws://127.0.0.1:PORT/"`), the resident messages a frame each.
+- `params`: what each word typed becomes (a line gives text): `number`, `integer`, `boolean`, `object`, `array`; `required`.
+  What is not named goes as it is.
+- `tzp tools`: the tools, their verbs, which run, and the files that could not be read. An answer waits 30 s at most.
+
+```
+$ tzp cell.of x=17 y=33 w=8 h=16
+{ "col": 3, "row": 3 }
+```
+
 ## The skin
 
 Written as in tezcatl's frame, in the line, in a shell after `tzp`, or as a run book's row. Three levels: the lines along the main axis
@@ -54,6 +85,7 @@ into it.
 | `skin focus <panel>` / `x` / `x -` / `y` / `y -` | go there |
 | `skin save [name]` / `skin read <name>` / `skin list` | kept in `~/.local/state/tezcatlipoca/skins/` |
 | `skin color [<panel>\|<place>] frame\|bar\|text\|back\|glow <colour>\|none` | a panel's own colour (the one here without a panel): its frame, its name bar, a terminal's letters, its background, the glow around the letters; `#ff8800`, `#f80`, `orange`, `rgba(...)`; `none` takes it away. What runs in it goes on; `skin save` keeps it |
+| `skin under [<panel>\|<place>] <picture>\|none` | a picture under a terminal's letters (a whole path: `/...`, `~/...`): a grid of `tzp grid make` laid cell by cell from the corner of the first letter, any other picture once, in that corner; the background colour under it. What runs goes on; `skin save` keeps it; a picture deleted is none |
 | `skin window 1400x900\|max\|full\|normal` / `skin dock on\|off` | the window itself / the dock |
 | `table tzp:panels` (panel `panels`) | every panel there is and can be: what it is, its place, folded or not, whether it runs. `Enter` goes there (adds it if it is not there), `Alt+f` folds, `Alt+h` hides and shows, `Alt+s` halts what runs (after a yes), `Alt+a` adds at a place, `Alt+d` closes, a place edited (`e` on it) moves it there (`skin move`; one not there is added there): each a line of the bus, said in the status line |
 | `table tzp:verbs` (panel `dictionary`) | what the bus and the window take now, skin's words and tezcatl's intents, with what each does: `Enter` puts it into the input line |
@@ -61,6 +93,73 @@ into it.
 Your settings (`lead`, `line`: `always` or `lead`, `font`, `glow`: a colour around white letters, such as `"#22b8ff"`, also in one panel of `panels`, `splash`: the picture of the start or `""`, `splash_seconds`, `panels`) go in `~/.config/tezcatlipoca/config.json`, over `layouts/config.json`.
 
 Colours, from the narrowest: a panel's own in the skin (`skin color`), then its kind's in `panels` (`"frame"`, `"bar"`, `"text"`, `"back"`, `"glow"`, as `{"shell": {"frame": "#ff8800"}}`), then the window's. The window's look as a whole is yours in `~/.config/tezcatlipoca/style.css`, GTK's CSS read over the window's own: `.panel` (`.here`: the one here, `.folded`), `.name` (the name bar), `.said`, `.line`, `.bottom`, `vte-terminal`. A panel's own colours are over style.css.
+
+## A grid under the letters
+
+A terminal is a grid already, one letter a cell: a picture of its cells under the letters makes it a canvas of them, on which
+an editor moves cell by cell (hjkl, a rectangle of `v`) and whose cells a tool counts.
+
+```sh
+tzp grid make ~/grids/g.svg -k        # this terminal's letter's cell (tzp panels says it: "cell"), kept in the kill ring
+tzp grid make 9 18 ~/grids/g.svg      # or any two numbers: a cell's width and height in pixels
+tzp skin under ~/grids/g.svg          # under this panel's letters (skin under <panel> ...: another's)
+tzp grid size ~/grids/g.svg           # its two numbers again, from the file: {"w": 9, "h": 18, ...}
+tzp grid del ~/grids/g.svg            # gone (only a grid: anything else is left); skin under none
+```
+
+`--style dots|lines|both` (a dot in the middle of each cell, lines along its top and left), `--colour #rrggbb[aa]`. A grid is an
+SVG of one cell, its two numbers written in it (`data-tzp-grid="9 18"`): a tool given the path has the cell's size, and turns a
+point of an SVG into a column and a row (from 1, as an editor counts). The panel's own font sets its cell: a grid made with
+`tzp grid make PATH` in it fits.
+
+<details><summary>Neovim, for the grid: a mode without wrapping, columns at the left, or a background (a reference, for your own init.lua)</summary>
+
+```lua
+-- grid mode ----------------------------------------------------------------
+-- A canvas of cells, one letter a cell, over a grid image the terminal shows beneath (tezcatlipoca's "under"): no wrapping,
+-- no columns at the left (column 1 is the panel's first cell), the cursor free past the ends of lines, the background
+-- see-through. :Grid toggles it in the window; nvim +Grid FILE, or NVIM_GRID=1 nvim FILE, starts in it.
+local grid_saved = nil
+local grid_opts = {
+  wrap = false, number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", list = false,
+  cursorline = true, cursorcolumn = true, colorcolumn = "", spell = false,
+}
+local function grid_on()
+  if grid_saved then return end
+  grid_saved = { win = {}, global = {} }
+  for k, v in pairs(grid_opts) do
+    grid_saved.win[k] = vim.wo[k]
+    vim.wo[k] = v
+  end
+  for k, v in pairs({ virtualedit = "all", scrolloff = 0, sidescrolloff = 0, sidescroll = 1, laststatus = 0, ruler = true }) do
+    grid_saved.global[k] = vim.o[k]
+    vim.o[k] = v
+  end
+  grid_saved.eob = vim.opt.fillchars:get().eob
+  vim.opt.fillchars:append({ eob = " " })
+  for _, g in ipairs({ "Normal", "NormalNC", "EndOfBuffer", "SignColumn" }) do
+    vim.api.nvim_set_hl(0, g, vim.tbl_extend("force", vim.api.nvim_get_hl(0, { name = g }), { bg = "NONE", ctermbg = "NONE" }))
+  end
+  vim.notify("grid: on (the cursor at " .. vim.fn.col(".") .. "," .. vim.fn.line(".") .. ")")
+end
+local function grid_off()
+  if not grid_saved then return end
+  for k, v in pairs(grid_saved.win) do vim.wo[k] = v end
+  for k, v in pairs(grid_saved.global) do vim.o[k] = v end
+  vim.opt.fillchars:append({ eob = grid_saved.eob or "~" })
+  grid_saved = nil
+  vim.cmd.colorscheme(vim.g.colors_name or "default") -- the backgrounds as they were
+  vim.notify("grid: off")
+end
+vim.api.nvim_create_user_command("Grid", function(a)
+  if a.args == "on" or (a.args == "" and not grid_saved) then grid_on() else grid_off() end
+end, { nargs = "?", complete = function() return { "on", "off" } end, desc = "Grid mode: a canvas of cells" })
+if vim.env.NVIM_GRID == "1" then
+  vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = grid_on })
+end
+```
+
+</details>
 
 ## A witness work
 

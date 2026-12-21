@@ -152,7 +152,9 @@ impl Term {
         let pid = Some(self.pid.get()).filter(|p| *p != 0);
         #[allow(deprecated)]
         let cwd = self.view.current_directory_uri().map(String::from);
-        json!({"pid": pid, "cwd": cwd, "editor": self.spec.get("editor")})
+        // a letter's cell in pixels: a grid of these is laid under the letters (tzp grid make, skin under)
+        let cell = [self.view.char_width(), self.view.char_height()];
+        json!({"pid": pid, "cwd": cwd, "editor": self.spec.get("editor"), "cell": cell})
     }
 
     /// what would be lost by closing it, in words

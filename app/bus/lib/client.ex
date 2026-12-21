@@ -55,7 +55,8 @@ defmodule TzpBus.Client do
   def handle_info({:tcp_closed, _}, s), do: {:stop, :normal, s}
   def handle_info({:tcp_error, _, _}, s), do: {:stop, :normal, s}
 
-  defp heard(line, writer) do
+  @doc "a line (a message) from a client, answered to its writer: the socket's, or a WebSocket's (TzpBus.Ws)"
+  def heard(line, writer) do
     case JSON.decode(line) do
       {:ok, %{"answer" => n} = m} -> Hub.answer(self(), n, m["ok"] == true, if(m["ok"] == true, do: m["result"], else: m["error"]))
       {:ok, %{"verb" => verb} = m} when is_binary(verb) -> asked(m["id"], verb, m["args"] || %{}, writer)

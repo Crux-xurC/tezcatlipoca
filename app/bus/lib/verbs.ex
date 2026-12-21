@@ -1,7 +1,7 @@
 defmodule TzpBus.Verbs do
   @moduledoc "What can be asked of the bus. A verb not here is the window's, if one is running."
   import TzpBus, only: [fail!: 1, need: 2]
-  alias TzpBus.{Book, Hub, Intents, Keep, Lines, Runner, Xipe}
+  alias TzpBus.{Book, Hub, Intents, Keep, Lines, Runner, Tools, Xipe}
 
   @own %{
     "subscribe" => "topics=[...]: hear these topics from now on",
@@ -12,6 +12,7 @@ defmodule TzpBus.Verbs do
     "bus" => "the bus itself: its pid, its files, the window",
     "quit" => "the bus ends (tzp bus stop)",
     "line" => "text, cwd: a line as it is typed (-k in it: the path its answer names kept in the kill ring, second)",
+    "tools" => "the tools declared (their files: $XDG_CONFIG_HOME/tezcatlipoca/tools/*.json), their verbs, which run",
     "keep" => "path: kept in the kill ring behind the text copied last (second; the next ones third, fourth ...)",
     "intents" => "tezcatl's declarations, by id",
     "intent" => "id, params, confirm: in the Emacs without a window",
@@ -50,8 +51,9 @@ defmodule TzpBus.Verbs do
 
   def call("publish", a, _), do: Hub.publish(need(a, "topic"), a["data"])
   def call("activity", a, _), do: Hub.publish("activity", %{address: need(a, "address"), row: a["row"]})
-  def call("verbs", _, _), do: Map.merge(@own, (Hub.window() || %{verbs: %{}}).verbs)
-  def call("bus", _, _), do: %{pid: String.to_integer(System.pid()), app: Path.expand("../..", __DIR__) |> app(), window: (w = Hub.window()) && w.info, running: Process.whereis(Runner) != nil}
+  def call("verbs", _, _), do: Tools.docs() |> Map.merge((Hub.window() || %{verbs: %{}}).verbs) |> Map.merge(@own)
+  def call("tools", _, _), do: Tools.said()
+  def call("bus", _, _), do: %{pid: String.to_integer(System.pid()), app: Path.expand("../..", __DIR__) |> app(), window: (w = Hub.window()) && w.info, running: Process.whereis(Runner) != nil, ws: :persistent_term.get({TzpBus, :ws}, %{off: "not started"})}
 
   def call("quit", _, _) do
     spawn(fn ->
@@ -113,7 +115,14 @@ defmodule TzpBus.Verbs do
   end
 
   # the window's: what it is given as a path is whole, for it has another directory
-  def call(verb, a, _) do
+  def call(verb, a, me) do
+    case Tools.call(verb, a) do
+      {:ok, value} -> value
+      :none -> window(verb, a, me)
+    end
+  end
+
+  defp window(verb, a, _) do
     if not String.match?(verb, ~r/\A[a-z]+\z/) or ((w = Hub.window()) && not is_map_key(w.verbs, verb)), do: fail!(~s|no verb "#{verb}" (tzp verbs)|)
 
     a = if verb == "shot", do: Map.put(a, "path", path(a, "path")), else: a

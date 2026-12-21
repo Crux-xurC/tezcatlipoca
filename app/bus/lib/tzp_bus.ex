@@ -42,6 +42,7 @@ defmodule TzpBus do
     listener = listen(path)
     {:ok, _} = start()
     IO.puts("bus #{System.pid()} at #{path}")
+    ws(Path.dirname(path))
     accept(listener)
   rescue
     e in Error ->
@@ -50,7 +51,27 @@ defmodule TzpBus do
   end
 
   def start do
-    Supervisor.start_link([TzpBus.Hub, TzpBus.Keep, {Task.Supervisor, name: TzpBus.Tasks}, {DynamicSupervisor, name: TzpBus.Clients}], strategy: :one_for_one)
+    Supervisor.start_link([TzpBus.Hub, TzpBus.Keep, {Task.Supervisor, name: TzpBus.Tasks}, {DynamicSupervisor, name: TzpBus.Clients},
+                           {Registry, keys: :unique, name: TzpBus.ToolNames}, {DynamicSupervisor, name: TzpBus.ToolProcs}], strategy: :one_for_one)
+  end
+
+  @doc "the WebSocket, if your settings give it a port: its port, or why there is none (said by the verb bus)"
+  def ws(dir) do
+    said =
+      case TzpBus.Ws.start(setting("ws_port"), fn -> TzpBus.Ws.token(dir) end) do
+        {:ok, port} -> IO.puts("WebSocket at ws://127.0.0.1:#{port}/ (the token: #{Path.join(dir, "ws.token")})") && %{port: port}
+        {:off, why} -> %{off: why}
+      end
+
+    :persistent_term.put({__MODULE__, :ws}, said)
+  end
+
+  @doc "a key of the settings: yours ($XDG_CONFIG_HOME/tezcatlipoca/config.json) over the ones shipped"
+  def setting(key) do
+    app = System.get_env("TZP_APP") || Path.expand("../..", __DIR__)
+    mine = Path.join(System.get_env("XDG_CONFIG_HOME") || Path.expand("~/.config"), "tezcatlipoca/config.json")
+    read = fn f -> with {:ok, t} <- File.read(f), {:ok, %{} = m} <- JSON.decode(t), do: m, else: (_ -> %{}) end
+    Map.get(read.(mine), key, Map.get(read.(Path.join(app, "layouts/config.json")), key))
   end
 
   @doc "the listening socket, its owner's only; a second bus is refused, a dead socket replaced"
@@ -87,10 +108,15 @@ defmodule TzpBus do
   end
 
   def accept(listener) do
-    {:ok, sock} = :gen_tcp.accept(listener)
-    {:ok, pid} = DynamicSupervisor.start_child(TzpBus.Clients, {TzpBus.Client, sock})
-    :ok = :gen_tcp.controlling_process(sock, pid)
-    send(pid, :go)
-    accept(listener)
+    case :gen_tcp.accept(listener) do
+      {:ok, sock} ->
+        {:ok, pid} = DynamicSupervisor.start_child(TzpBus.Clients, {TzpBus.Client, sock})
+        :ok = :gen_tcp.controlling_process(sock, pid)
+        send(pid, :go)
+        accept(listener)
+
+      # the listening socket closed: the bus is ending
+      {:error, :closed} -> :ok
+    end
   end
 end

@@ -144,10 +144,14 @@ pub struct Window {
 }
 
 /// the words after skin
-const SKIN_WORDS: [&str; 28] = [
+const SKIN_WORDS: [&str; 29] = [
     "primary", "secondary", "tertiary", "main", "sub", "tert", "axis", "equal", "zoom", "unzoom", "add", "del", "switch", "focus",
-    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line", "color", "move", "hide", "show",
+    "fold", "unfold", "name", "save", "read", "list", "window", "dock", "help", "line", "color", "move", "hide", "show", "under",
 ];
+
+/// what a panel looks like: its colours (COLOURS), and the picture under its letters (skin under): its file, and whether it is
+/// a grid's cell (tzp grid make), laid again and again
+type Looks = (String, [Option<gdk::RGBA>; 5], Option<(PathBuf, bool)>);
 
 /// the longest beginning they all have
 fn common(words: &[String]) -> String {
@@ -180,7 +184,7 @@ fn read_json(path: &Path) -> Res<Value> {
 
 /// what a panel is, without where and how large it is shown
 fn bare(spec: &Spec) -> Spec {
-    spec.iter().filter(|(k, _)| !["ratio", "fold", "doc"].contains(&k.as_str()) && !COLOURS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+    spec.iter().filter(|(k, _)| !["ratio", "fold", "doc", "under"].contains(&k.as_str()) && !COLOURS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
 /// a panel's kind in the settings' panels: its id, or its id without the number skin add gave it (shell3)
@@ -704,7 +708,7 @@ impl Window {
 
     /// each panel's colours (COLOURS): the skin's (skin color), else its kind's in the settings' panels, else the settings'
     /// (glow); refused whole if one is not a colour
-    fn looks(&self, skin: &Skin) -> Res<Vec<(String, [Option<gdk::RGBA>; 5])>> {
+    fn looks(&self, skin: &Skin) -> Res<Vec<Looks>> {
         let catalogue = self.config["panels"].as_object().unwrap();
         let one = |i: String| {
             let from = |s: Option<&Spec>, key: &str| s.and_then(|s| s.get(key)).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
@@ -715,15 +719,20 @@ impl Window {
                     out[n] = Some(gdk::RGBA::parse(&v).map_err(|_| format!("{i}: {key}: no colour {v}"))?);
                 }
             }
-            Ok((i, out))
+            // a picture gone (tzp grid del) is none: the panel as it is without
+            let under = pick("under").map(|p| PathBuf::from(term::home(&p))).filter(|p| p.is_file()).map(|p| {
+                let grid = std::fs::read(&p).is_ok_and(|b| b.windows(13).any(|w| w == b"data-tzp-grid"));
+                (p, grid)
+            });
+            Ok((i, out, under))
         };
         skin.ids().into_iter().map(one).collect()
     }
 
     /// the frame, the name bar and the background by CSS, a terminal's letters by VTE
-    fn paint(&self, looks: &[(String, [Option<gdk::RGBA>; 5])]) {
+    fn paint(&self, looks: &[Looks]) {
         let mut css = String::new();
-        for (i, [frame, bar, text, back, glow]) in looks {
+        for (i, [frame, bar, text, back, glow], under) in looks {
             let class = format!("c-{}", i.bytes().map(|b| format!("{b:02x}")).collect::<String>());
             if let Some((b, _)) = self.boxes.borrow().get(i) {
                 b.add_css_class(&class);
@@ -743,8 +752,18 @@ impl Window {
                 let faint = gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * 0.7);
                 css += &format!(".panel.{class} vte-terminal {{ background: none; filter: drop-shadow(0 0 2px {c}) drop-shadow(0 0 6px {faint}); }}\n");
             }
+            // under the letters: the terminal's background clear, the picture on the background's colour (CSS, from the
+            // corner of the letters' first cell: a grid's cells are the letters')
+            if let Some((path, grid)) = under {
+                let url = gtk::gio::File::for_path(path).uri();
+                let below = back.map(|c| c.to_string()).unwrap_or("black".into());
+                let repeat = if *grid { "repeat" } else { "no-repeat" };
+                css += &format!(".panel.{class} vte-terminal {{ background-color: {below}; background-image: url(\"{url}\"); \
+                                 background-repeat: {repeat}; background-origin: content-box; background-position: 0 0; }}\n");
+            }
             if let Some(Panel::Term(t)) = self.panels.borrow().get(i) {
-                term::paint(&t.view, text.as_ref(), back.as_ref(), glow.is_some());
+                let clear = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
+                term::paint(&t.view, text.as_ref(), if under.is_some() { Some(&clear) } else { back.as_ref() }, glow.is_some());
             }
         }
         self.colours.load_from_string(&css);
@@ -1043,7 +1062,7 @@ impl Window {
             ["skin" | "skin!"] => SKIN_WORDS.map(String::from).to_vec(),
             ["skin" | "skin!", "add", ..] => [kinds(), vec!["line".into()]].concat(),
             ["skin" | "skin!", "read"] => self.skins(),
-            ["skin" | "skin!", "focus" | "del" | "save" | "move" | "hide"] => ids(),
+            ["skin" | "skin!", "focus" | "del" | "save" | "move" | "hide" | "under"] => ids(),
             ["skin" | "skin!", "show"] => self.board.with(|s| s.hidden.iter().map(|p| id(p).to_string()).collect()),
             ["skin" | "skin!", "fold" | "unfold"] => [ids(), vec!["all".into()]].concat(),
             ["skin" | "skin!", "switch"] => ["ver", "hor", "ter"].map(String::from).to_vec(),
