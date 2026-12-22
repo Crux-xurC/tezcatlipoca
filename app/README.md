@@ -333,9 +333,9 @@ For Kakoune there is also `tools/juncture.kak`, loaded by nothing: source it fro
 | an intent's table in VisiData: the declared keys are `Alt+<key>`, `Enter` opens the row's file | `visidata/tzp_vd.py` |
 | run_table: tezcatl's books and templates; `input` is a terminal panel, or `t` for a line of the bus | `bus/lib/book.ex`, `runner.ex` |
 | `activity.json` version 1, and 2 (`match`, `set`, `group`, `fly`) | `window/src/activity.rs`, `picture.rs`, `svg.rs` |
-| the skin: sizes, places, its lines | `window/src/skin.rs`, `board.rs` |
+| the skin: sizes, places, its lines | `window/src/skin/` (the value, `command.rs` its lines, `border.rs` the mouse), `board.rs` |
 | Xipe Totec: a line from the bus; its dialogue and rows; its tables | `bus/lib/xipe.ex`; `tzp/xipe.py`, `tzp/xipe_sheets.py` |
-| the window: its keys and verbs, its terminals, its end of the bus | `window/src/window.rs`, `term.rs`, `link.rs`, `layouts/` |
+| the window: its keys and verbs, its terminals, its end of the bus | `window/src/window/` (`bus.rs` its verbs, `skins.rs`, `panels.rs`, `keys.rs`, `said.rs`), `term.rs`, `link.rs`, `layouts/` |
 | the commands of `tzp`; it starts the bus, then the window in its own place | `tzp/__main__.py` |
 
 **Whoever can open the socket can type into your terminals**: it is for programs run as you, as your shell is.
