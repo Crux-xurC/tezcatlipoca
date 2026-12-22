@@ -26,7 +26,8 @@ tzp window --skin all              # every panel there is, folded but a few
 - **Tools**: a program of any language, declared in a file, whose verbs become the bus's (kept running, run once, or a WebSocket
   server); they compute, the bus carries. The bus takes a WebSocket too (127.0.0.1, with a token).
 
-The window, its keys, the bus, the settings and the tests: [`app/README.md`](app/README.md).
+The window, its keys, the bus, the settings and the tests: [`app/README.md`](app/README.md). What is promised, how it is
+divided and why: [`docs/scope.md`](docs/scope.md), [`docs/structure.md`](docs/structure.md), [`docs/files/`](docs/files/index.md).
 
 ## Developing
 

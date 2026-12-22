@@ -5,3 +5,6 @@
 /result
 /app/bus/ebin/
 /app/window/target/
+
+# local only: the entrances for Claude Code
+/CLAUDE.md
